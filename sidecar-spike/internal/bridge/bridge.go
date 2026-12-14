@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/skip2/go-qrcode"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
@@ -170,14 +172,30 @@ func (b *Bridge) resetClient() {
 	}
 }
 
+// liveContext returns a cancelable child of the process-lifetime bgCtx.
+// Pairing/connect must NOT use the HTTP request context: POST handlers return
+// immediately and would cancel SignInGaia / QR long-poll with "context canceled".
+func (b *Bridge) liveContext() (context.Context, context.CancelFunc) {
+	return context.WithCancel(b.bgCtx)
+}
+
 // Connect restores a persisted session and starts long-poll.
-func (b *Bridge) Connect(ctx context.Context) error {
+// The request ctx is ignored for the long-poll lifetime; use Disconnect/Close to stop.
+func (b *Bridge) Connect(_ context.Context) error {
 	auth := b.auth
 	if auth == nil || auth.Browser == nil || auth.TachyonAuthToken == nil {
 		return fmt.Errorf("no paired session on disk")
 	}
 	cli := b.ensureClient()
+	ctx, cancel := b.liveContext()
+	b.mu.Lock()
+	if b.pairCancel != nil {
+		b.pairCancel()
+	}
+	b.pairCancel = cancel
+	b.mu.Unlock()
 	if err := cli.Connect(ctx); err != nil {
+		cancel()
 		b.setStatus(func(s *StatusSnapshot) {
 			s.State = "needs_reauth"
 			s.NeedsReauth = true
@@ -197,7 +215,8 @@ func (b *Bridge) Connect(ctx context.Context) error {
 }
 
 // StartPairQR begins QR pairing. Emits qr + paired / needs_reauth events.
-func (b *Bridge) StartPairQR(parent context.Context) (string, error) {
+// parent is ignored for lifetime (kept for API compatibility with IPC).
+func (b *Bridge) StartPairQR(_ context.Context) (string, error) {
 	b.mu.Lock()
 	if b.status.State == "pairing" {
 		b.mu.Unlock()
@@ -216,7 +235,7 @@ func (b *Bridge) StartPairQR(parent context.Context) (string, error) {
 	b.mu.Unlock()
 
 	cli := b.ensureClient()
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := b.liveContext()
 	b.mu.Lock()
 	b.pairCancel = cancel
 	b.mu.Unlock()
@@ -247,18 +266,51 @@ func (b *Bridge) StartPairQR(parent context.Context) (string, error) {
 	b.emit(NewEvent("qr", map[string]any{
 		"url":      qrURL,
 		"png_path": qrPath,
+		"deprecated": true,
+		"how": "QR login appears removed from current Google Messages (Device pairing has no scanner — only messages.google.com + emoji). Do not open qr_url in a browser. Prefer POST /pair/gaia with a full SID/HSID/APISID cookie set.",
 	}))
 	return qrURL, nil
 }
 
+// SetCookiesJSON stores a flat-map or Chrome-extension cookie export for Gaia pairing.
+func (b *Bridge) SetCookiesJSON(data []byte) (map[string]string, error) {
+	cookies, err := b.store.SaveCookiesRaw(data)
+	if err != nil {
+		return nil, err
+	}
+	b.emit(NewEvent("cookies_saved", map[string]any{
+		"count":    len(cookies),
+		"hints":    session.CookieHints(cookies),
+		"missing":  session.MissingRequiredCookies(cookies),
+		"names":    cookieNames(cookies),
+		"gaia_ok":  session.ValidateGaiaCookies(cookies) == nil,
+	}))
+	return cookies, nil
+}
+
+func cookieNames(cookies map[string]string) []string {
+	names := make([]string, 0, len(cookies))
+	for n := range cookies {
+		names = append(names, n)
+	}
+	return names
+}
+
 // StartPairGaia begins Google-account emoji pairing. Requires cookies on AuthData.
-func (b *Bridge) StartPairGaia(parent context.Context) error {
+// parent is ignored for lifetime (kept for API compatibility with IPC).
+func (b *Bridge) StartPairGaia(_ context.Context) error {
 	cookies, err := b.store.LoadCookies()
 	if err != nil {
-		return fmt.Errorf("load cookies.json: %w (export Google Messages web cookies first)", err)
+		return fmt.Errorf("load cookies.json: %w (export Google Messages web cookies first; Cookie-Editor array or flat map both OK)", err)
 	}
 	if len(cookies) == 0 {
 		return fmt.Errorf("cookies.json is empty")
+	}
+	if err := session.ValidateGaiaCookies(cookies); err != nil {
+		return err
+	}
+	if hints := session.CookieHints(cookies); len(hints) > 0 {
+		b.log.Warn().Strs("hints", hints).Int("cookie_count", len(cookies)).Msg("cookies may be incomplete for Gaia")
 	}
 
 	b.mu.Lock()
@@ -279,7 +331,7 @@ func (b *Bridge) StartPairGaia(parent context.Context) error {
 	b.mu.Unlock()
 
 	cli := b.ensureClient()
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := b.liveContext()
 	b.mu.Lock()
 	b.pairCancel = cancel
 	b.mu.Unlock()
@@ -292,19 +344,80 @@ func (b *Bridge) StartPairGaia(parent context.Context) error {
 	})
 
 	go func() {
+		// Narrow cookie jar to Gaia essentials (avoid odd third-party cookies).
+		b.mu.Lock()
+		if b.auth != nil {
+			b.auth.SetCookies(session.GaiaCookieSubset(b.auth.Cookies))
+		}
+		b.mu.Unlock()
+
+		// mautrix does FetchConfig before StartGaiaPairing so cookies can refresh.
+		if err := cli.FetchConfig(ctx); err != nil {
+			msg := explainGaiaErr(err)
+			b.log.Err(err).Msg("gaia FetchConfig failed")
+			b.setStatus(func(s *StatusSnapshot) {
+				s.State = "error"
+				s.LastError = msg
+			})
+			b.emit(NewEvent("error", map[string]any{"message": msg, "phase": "gaia_config"}))
+			return
+		}
+		// libgm builds device id as messages-web-{SessionID}. A nil UUID becomes
+		// all zeros and Google may reject SignInGaia with permission denied.
+		if b.auth != nil && b.auth.SessionID == uuid.Nil {
+			b.auth.SessionID = uuid.New()
+			b.log.Info().Str("session_id", b.auth.SessionID.String()).Msg("generated SessionID after config lacked device id")
+		}
+		email := ""
+		if cli.Config != nil && cli.Config.GetDeviceInfo() != nil {
+			email = cli.Config.GetDeviceInfo().GetEmail()
+		}
+		b.emit(NewEvent("gaia_config", map[string]any{
+			"email":            email,
+			"session_id":       b.auth.SessionID.String(),
+			"has_device_info":  cli.Config != nil && cli.Config.GetDeviceInfo() != nil,
+			"note":             "Confirm this email matches the Google account signed into Messages on the phone",
+		}))
+
 		err := cli.DoGaiaPairing(ctx, func(emoji string) {
 			b.emit(NewEvent("emoji", map[string]any{"emoji": emoji}))
 		})
 		if err != nil {
-			b.log.Err(err).Msg("gaia pairing failed")
+			msg := explainGaiaErr(err)
+			b.log.Err(err).Str("config_email", email).Msg("gaia pairing failed")
 			b.setStatus(func(s *StatusSnapshot) {
 				s.State = "error"
-				s.LastError = err.Error()
+				s.LastError = msg
 			})
-			b.emit(NewEvent("error", map[string]any{"message": err.Error(), "phase": "gaia_pair"}))
+			b.emit(NewEvent("error", map[string]any{
+				"message":      msg,
+				"phase":        "gaia_pair",
+				"config_email": email,
+			}))
 		}
 	}()
 	return nil
+}
+
+func explainGaiaErr(err error) string {
+	switch {
+	case errors.Is(err, events.ErrCallerNoPermission):
+		return "Google rejected Gaia SignIn (HTTP 403: caller does not have permission). " +
+			"Cookies worked for /web/config but SignInGaia was refused. Check: " +
+			"(1) Phone Messages → profile → Device pairing is in Google Account pairing mode " +
+			"(not QR-only; use “Switch to Google Account pairing” if shown). " +
+			"(2) Same Google account on phone and in the gaia_config email event. " +
+			"(3) Unpair all web/tablet devices, keep Messages open on Wi‑Fi, retry with a brand-new " +
+			"Firefox private AccountChooser→/web/config cookie capture. " +
+			"(4) If first-party messages.google.com emoji works but this keeps 403-ing, " +
+			"Google may be blocking unofficial clients for this account — S0 Gaia path blocked."
+	case errors.Is(err, events.ErrInvalidCredentials):
+		return "Google rejected cookies (invalid credentials). Re-export a fresh set; do not reuse rotated Chrome cookies."
+	case errors.Is(err, libgm.ErrNoDevicesFound):
+		return "No phone devices found for Gaia pairing. On the phone open Google Messages, ensure you're signed into the same Google account, and that device/account pairing is available."
+	default:
+		return err.Error()
+	}
 }
 
 // Disconnect tears down the live client without wiping the session file.

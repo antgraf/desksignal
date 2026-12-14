@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"desksignal/s0-sms-spike/internal/bridge"
+	"desksignal/s0-sms-spike/internal/session"
 )
 
 type fakeBackend struct {
@@ -127,6 +128,43 @@ func (f *fakeBackend) Unpair() error {
 	f.mu.Unlock()
 	f.emit(bridge.NewEvent("unpaired", nil))
 	return nil
+}
+
+func (f *fakeBackend) SetCookiesJSON(data []byte) (map[string]string, error) {
+	return session.ParseCookiesJSON(data)
+}
+
+func TestPostCookiesChromeArray(t *testing.T) {
+	fake := newFake()
+	srv := New("tok", fake)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	body := `[{"name":"SAPISID","value":"secret","domain":".google.com"},{"name":"SSID","value":"s","domain":".google.com"}]`
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/cookies", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status %d %s", resp.StatusCode, b)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out["count"].(float64) != 2 {
+		t.Fatalf("out=%#v", out)
+	}
+	// Ensure cookie values are not echoed.
+	enc, _ := json.Marshal(out)
+	if strings.Contains(string(enc), "secret") {
+		t.Fatal("cookie value leaked in response")
+	}
 }
 
 func TestAuthRequired(t *testing.T) {

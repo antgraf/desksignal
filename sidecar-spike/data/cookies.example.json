@@ -2,8 +2,8 @@
   "SID": "replace-me",
   "HSID": "replace-me",
   "SSID": "replace-me",
+  "OSID": "replace-me",
   "APISID": "replace-me",
   "SAPISID": "replace-me",
-  "__Secure-1PSID": "replace-me",
-  "__Secure-3PSID": "replace-me"
+  "__Secure-1PSIDTS": "optional-but-include-if-present"
 }

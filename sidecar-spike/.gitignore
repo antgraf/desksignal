@@ -4,5 +4,7 @@
 /data/pair-qr.png
 /data/**
 !/data/cookies.example.json
+# ship prebuilt Windows spike binary for phone testing
 *.exe
-/desksignal-sms
+!dist/desksignal-sms.exe
+!dist/desksignal-sms

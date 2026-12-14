@@ -108,6 +108,7 @@ func main() {
 			"events":     baseURL + "/events",
 			"pair_qr":    baseURL + "/pair/qr",
 			"pair_gaia":  baseURL + "/pair/gaia",
+			"cookies":    baseURL + "/cookies",
 			"connect":    baseURL + "/connect",
 			"disconnect": baseURL + "/disconnect",
 			"unpair":     baseURL + "/unpair",
