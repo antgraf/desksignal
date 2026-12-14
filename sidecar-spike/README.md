@@ -6,7 +6,10 @@ Exposes **loopback-only** HTTP + SSE with a random auth token (the IPC shape pla
 
 ## Prebuilt Windows binary
 
-`dist/desksignal-sms.exe` — windows/amd64, built on this agent host.
+Download from GitHub (this branch):  
+https://github.com/antgraf/desksignal/raw/cursor/s0-sms-spike-46a0/sidecar-spike/dist/desksignal-sms.exe
+
+Or use the in-tree `dist/desksignal-sms.exe` — windows/amd64, built on this agent host.
 
 If SmartScreen warns, that is expected for an unsigned spike binary. Unblock via Properties → Unblock, or run from an elevated PowerShell for the test only.
 

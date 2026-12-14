@@ -3,8 +3,9 @@
 **Owner:** worker `bc-43f698ce-6ec5-5779-9fba-7d06500846a0`  
 **Date:** 2026-12-14 (America/New_York)  
 **Code:** `/cursor/stores/bc-978526fb-ea17-498d-8816-0cce67d31a0d/internal/s0-sms-spike/`  
-**Binary:** `…/internal/s0-sms-spike/dist/desksignal-sms.exe` (windows/amd64)  
-**Runbook:** `…/internal/s0-sms-spike/README.md`
+**Binary:** `sidecar-spike/dist/desksignal-sms.exe` on GitHub branch `cursor/s0-sms-spike-46a0` (also mirrored under the agent store path)  
+**PR:** https://github.com/antgraf/desksignal/pull/1  
+**Runbook:** `sidecar-spike/README.md` in that repo
 
 ## Verdict
 
