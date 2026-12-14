@@ -170,14 +170,30 @@ func (b *Bridge) resetClient() {
 	}
 }
 
+// liveContext returns a cancelable child of the process-lifetime bgCtx.
+// Pairing/connect must NOT use the HTTP request context: POST handlers return
+// immediately and would cancel SignInGaia / QR long-poll with "context canceled".
+func (b *Bridge) liveContext() (context.Context, context.CancelFunc) {
+	return context.WithCancel(b.bgCtx)
+}
+
 // Connect restores a persisted session and starts long-poll.
-func (b *Bridge) Connect(ctx context.Context) error {
+// The request ctx is ignored for the long-poll lifetime; use Disconnect/Close to stop.
+func (b *Bridge) Connect(_ context.Context) error {
 	auth := b.auth
 	if auth == nil || auth.Browser == nil || auth.TachyonAuthToken == nil {
 		return fmt.Errorf("no paired session on disk")
 	}
 	cli := b.ensureClient()
+	ctx, cancel := b.liveContext()
+	b.mu.Lock()
+	if b.pairCancel != nil {
+		b.pairCancel()
+	}
+	b.pairCancel = cancel
+	b.mu.Unlock()
 	if err := cli.Connect(ctx); err != nil {
+		cancel()
 		b.setStatus(func(s *StatusSnapshot) {
 			s.State = "needs_reauth"
 			s.NeedsReauth = true
@@ -197,7 +213,8 @@ func (b *Bridge) Connect(ctx context.Context) error {
 }
 
 // StartPairQR begins QR pairing. Emits qr + paired / needs_reauth events.
-func (b *Bridge) StartPairQR(parent context.Context) (string, error) {
+// parent is ignored for lifetime (kept for API compatibility with IPC).
+func (b *Bridge) StartPairQR(_ context.Context) (string, error) {
 	b.mu.Lock()
 	if b.status.State == "pairing" {
 		b.mu.Unlock()
@@ -216,7 +233,7 @@ func (b *Bridge) StartPairQR(parent context.Context) (string, error) {
 	b.mu.Unlock()
 
 	cli := b.ensureClient()
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := b.liveContext()
 	b.mu.Lock()
 	b.pairCancel = cancel
 	b.mu.Unlock()
@@ -274,7 +291,8 @@ func cookieNames(cookies map[string]string) []string {
 }
 
 // StartPairGaia begins Google-account emoji pairing. Requires cookies on AuthData.
-func (b *Bridge) StartPairGaia(parent context.Context) error {
+// parent is ignored for lifetime (kept for API compatibility with IPC).
+func (b *Bridge) StartPairGaia(_ context.Context) error {
 	cookies, err := b.store.LoadCookies()
 	if err != nil {
 		return fmt.Errorf("load cookies.json: %w (export Google Messages web cookies first; Cookie-Editor array or flat map both OK)", err)
@@ -304,7 +322,7 @@ func (b *Bridge) StartPairGaia(parent context.Context) error {
 	b.mu.Unlock()
 
 	cli := b.ensureClient()
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := b.liveContext()
 	b.mu.Lock()
 	b.pairCancel = cancel
 	b.mu.Unlock()

@@ -73,3 +73,7 @@ Checklist copy-paste lives in the README.
 | **Partial** | If only one of QR/emoji works, document which and decide whether v0 can ship single-path before M2. Still not a full S0 pass per plan. |
 
 **Current status:** headless **GO for engineering confidence**; product gate **BLOCKED on phone**. Do not mark S0 complete until Anton reports the checklist.
+
+### Fix: Gaia `context canceled` (2026-12-14 evening ET)
+
+`POST /pair/gaia` (and QR/connect) incorrectly used the HTTP request context. The handler returns 200 and cancels that context, which aborted `SignInGaia` with `context canceled`. Pairing/connect now use the process-lifetime `bgCtx`. Re-download `desksignal-sms.exe` from the PR branch.
