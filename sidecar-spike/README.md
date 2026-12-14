@@ -37,22 +37,26 @@ Invoke-RestMethod "$base/status" -Headers @{ Authorization = "Bearer $token" }
 curl.exe -N -H "Authorization: Bearer $token" -H "Accept: text/event-stream" "$base/events"
 ```
 
-### A) Pair via QR (recommended first)
+### A) Pair via QR
 
-1. In a third PowerShell:
+**Do not open the `qr_url` in a desktop browser.** It is a `support.google.com/messages/?p=web_computer#?c=…` link; a normal browser only shows Google’s help article. The `#?c=…` payload is meant for the **Google Messages in-app QR scanner**.
+
+Upstream note: [mautrix docs](https://docs.mau.fi/bridges/go/gmessages/authentication.html) say Google may have **killed QR login**. If the phone scanner never pairs, skip to **Gaia (B)**.
+
+1. Keep `/events` open, then:
 
 ```powershell
 Invoke-RestMethod -Method POST "$base/pair/qr" -Headers @{ Authorization = "Bearer $token" }
 ```
 
-2. Open `.\data\pair-qr.png` **or** copy the `qr_url` from the `/events` stream / POST response into a QR viewer.
-3. On your Android phone: **Google Messages → device pairing → QR code** (same flow as [messages.google.com/web](https://messages.google.com/web)).
-4. Watch `/events` for `paired`, then `ready`.
+2. On the PC, open the image file `.\data\pair-qr.png` (full screen helps).
+3. On the phone: **Google Messages → ⋮ Menu → Device pairing → QR code scanner** → point at `pair-qr.png` (not the generic Camera app unless it hands off into Messages).
+4. Watch `/events` for `paired`, then `ready`. QR codes expire ~30s — if nothing happens, `POST /pair/qr` again for a fresh code.
 5. From another phone or a contact, send yourself an SMS. Expect `message_in` with `text` / `from`.
 
 ### B) Pair via Google-account emoji flow
 
-Gaia needs a **full Google login cookie set**. A Cookie-Editor dump of only `messages.google.com` is usually **not enough** (missing `SID` / `HSID` / `APISID` → Google `HTTP 401` on `SignInGaia`). Prefer **QR pairing (A)** if you just need a green S0 receive test.
+Gaia needs a **full Google login cookie set**. A Cookie-Editor dump of only `messages.google.com` is usually **not enough** (missing `SID` / `HSID` / `APISID` → Google `HTTP 401` on `SignInGaia`). If QR is dead on your phone build, **Gaia is the path that still works** (per mautrix).
 
 Required cookie names: `SID`, `HSID`, `SSID`, `OSID`, `APISID`, `SAPISID` (optional but sometimes needed: `__Secure-1PSIDTS`).  
 Upstream guide: https://docs.mau.fi/bridges/go/gmessages/authentication.html

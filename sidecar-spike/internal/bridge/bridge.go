@@ -264,6 +264,7 @@ func (b *Bridge) StartPairQR(_ context.Context) (string, error) {
 	b.emit(NewEvent("qr", map[string]any{
 		"url":      qrURL,
 		"png_path": qrPath,
+		"how":      "Do NOT open the URL in a browser (that only shows Google’s support page). On the phone: Google Messages → Menu → Device pairing → QR code scanner → scan data/pair-qr.png. If the in-app scanner does nothing, Google may have killed QR pairing — use Gaia emoji flow instead.",
 	}))
 	return qrURL, nil
 }

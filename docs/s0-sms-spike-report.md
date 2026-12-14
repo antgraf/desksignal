@@ -81,3 +81,7 @@ Checklist copy-paste lives in the README.
 ### Gaia HTTP 401 (incomplete cookies)
 
 Anton’s Cookie-Editor export lacked **SID / HSID / APISID**. libgm `SignInGaia` then returns Google `HTTP 401` invalid credentials. Spike now validates required cookies before pairing, accepts Copy-as-cURL, and documents the private-window AccountChooser capture. **QR pairing remains the no-cookie path.**
+
+### QR URL opens Google support page
+
+Expected if the `qr_url` is opened in a **browser**. The libgm URL is `support.google.com/messages/?p=web_computer#?c=…`; only the **Messages in-app QR scanner** consumes the fragment. mautrix docs also warn Google may have **killed QR login** — if in-app scan fails, S0 must rely on Gaia with a full SID/HSID/APISID cookie set.
