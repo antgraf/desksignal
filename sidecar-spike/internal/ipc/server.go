@@ -171,7 +171,7 @@ func (s *Server) handleCookies(w http.ResponseWriter, r *http.Request) {
 		"missing": missing,
 		"gaia_ok": len(missing) == 0,
 		"hints":   session.CookieHints(cookies),
-		"note":    "accepted flat map, Chrome-extension array, or Copy-as-cURL; values not echoed. Gaia needs SID,HSID,SSID,OSID,APISID,SAPISID",
+		"note":    "accepted flat map, Chrome-extension array, Copy-as-cURL, or DevTools TSV; values not echoed. Gaia needs SID,HSID,SSID,OSID,APISID,SAPISID",
 	})
 }
 

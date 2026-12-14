@@ -181,6 +181,7 @@ type cookieObject struct {
 //  1. flat map: {"SID":"...","SAPISID":"..."}
 //  2. Chrome extension array: [{"name":"SID","value":"...","domain":".google.com",...}, ...]
 //  3. a browser "Copy as cURL" command containing a Cookie header (mautrix-style)
+//  4. Chrome DevTools Application→Cookies table paste (tab-separated Name/Value/Domain/…)
 func ParseCookiesJSON(data []byte) (map[string]string, error) {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
@@ -202,13 +203,7 @@ func ParseCookiesJSON(data []byte) (map[string]string, error) {
 		if err := json.Unmarshal(trimmed, &objs); err != nil {
 			return nil, fmt.Errorf("parse cookie array: %w", err)
 		}
-		cookies := make(map[string]string, len(objs))
-		for _, c := range objs {
-			if c.Name == "" {
-				continue
-			}
-			cookies[c.Name] = c.Value
-		}
+		cookies := cookiesFromObjects(objs)
 		if len(cookies) == 0 {
 			return nil, errors.New("cookie array had no name/value entries")
 		}
@@ -217,8 +212,103 @@ func ParseCookiesJSON(data []byte) (map[string]string, error) {
 		if cookies, ok := parseCurlCookies(string(trimmed)); ok {
 			return cookies, nil
 		}
-		return nil, errors.New("cookies must be a JSON object map, Chrome-extension array, or a Copy-as-cURL command with a Cookie header")
+		if cookies, ok := parseDevToolsTSV(string(trimmed)); ok {
+			return cookies, nil
+		}
+		return nil, errors.New("cookies must be a JSON object map, Chrome-extension array, Copy-as-cURL, or DevTools tab-separated cookie table")
 	}
+}
+
+func cookiesFromObjects(objs []cookieObject) map[string]string {
+	type scored struct {
+		value string
+		score int
+	}
+	best := make(map[string]scored)
+	for _, c := range objs {
+		if c.Name == "" {
+			continue
+		}
+		sc := domainScore(c.Name, c.Domain)
+		if prev, ok := best[c.Name]; ok && prev.score >= sc {
+			continue
+		}
+		best[c.Name] = scored{value: c.Value, score: sc}
+	}
+	out := make(map[string]string, len(best))
+	for k, v := range best {
+		out[k] = v.value
+	}
+	return out
+}
+
+// domainScore prefers messages.google.com for OSID and .google.com for account cookies
+// when DevTools exports duplicate names across play.google.com / messages.google.com.
+func domainScore(name, domain string) int {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	switch {
+	case name == "OSID" || name == "__Secure-OSID":
+		if strings.Contains(d, "messages.google.com") {
+			return 100
+		}
+		if d == ".google.com" || d == "google.com" {
+			return 50
+		}
+		return 10
+	case d == ".google.com" || d == "google.com":
+		return 100
+	case strings.Contains(d, "messages.google.com"):
+		return 80
+	default:
+		return 10
+	}
+}
+
+func parseDevToolsTSV(raw string) (map[string]string, bool) {
+	lines := strings.Split(raw, "\n")
+	type scored struct {
+		value string
+		score int
+	}
+	best := make(map[string]scored)
+	rows := 0
+	for _, line := range lines {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !strings.Contains(line, "\t") {
+			return nil, false
+		}
+		cols := strings.Split(line, "\t")
+		if len(cols) < 2 {
+			continue
+		}
+		name := strings.TrimSpace(cols[0])
+		val := cols[1]
+		if name == "" || strings.EqualFold(name, "Name") {
+			continue
+		}
+		domain := ""
+		if len(cols) >= 3 {
+			domain = cols[2]
+		}
+		sc := domainScore(name, domain)
+		if prev, ok := best[name]; ok && prev.score >= sc {
+			rows++
+			continue
+		}
+		best[name] = scored{value: val, score: sc}
+		rows++
+	}
+	if rows == 0 || len(best) == 0 {
+		return nil, false
+	}
+	out := make(map[string]string, len(best))
+	for k, v := range best {
+		out[k] = v.value
+	}
+	return out, true
 }
 
 var (
@@ -284,7 +374,7 @@ func ValidateGaiaCookies(cookies map[string]string) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	return fmt.Errorf("incomplete Google cookies for Gaia (missing %s). Export while logged in via a private window at https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config — need SID, HSID, SSID, OSID, APISID, SAPISID (Cookie-Editor export of only messages.google.com is not enough). Or use QR pairing (POST /pair/qr) which needs no cookies", strings.Join(missing, ", "))
+	return fmt.Errorf("incomplete Google cookies for Gaia (missing %s). Need SID, HSID, SSID, OSID, APISID, SAPISID. Prefer Chrome DevTools → Application → Cookies → copy rows for .google.com and messages.google.com (extensions often cannot see HttpOnly cookies), or AccountChooser→/web/config Copy-as-cURL", strings.Join(missing, ", "))
 }
 
 func encrypt(key, plain []byte) ([]byte, error) {

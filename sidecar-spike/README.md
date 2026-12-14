@@ -68,10 +68,11 @@ Invoke-RestMethod -Method POST "$base/pair/gaia" -Headers @{ Authorization = "Be
 Supported cookie body shapes for `POST /cookies`:
 
 - Flat map JSON: `{ "SID":"...", "HSID":"...", "SSID":"...", "OSID":"...", "APISID":"...", "SAPISID":"..." }`
-- Chrome-extension array (must include the required names from `.google.com` **and** `messages.google.com`)
+- Chrome-extension array (extensions often **cannot see HttpOnly** cookies — incomplete)
 - Browser **Copy as cURL** command containing a `Cookie:` header
+- **Chrome DevTools → Application → Cookies** table paste (tab-separated Name / Value / Domain / …). Select cookies under both `.google.com` and `messages.google.com`. Duplicate names prefer `messages.google.com` for `OSID`.
 
-**Tip:** If Chrome is already paired, either unpair it in Messages first or capture cookies from a **separate private profile** via the AccountChooser URL above so you don’t fight an existing web session.
+**Tip:** If Chrome is already paired, either unpair it in Messages first or capture cookies from a **separate private profile** via the AccountChooser URL above so you don’t fight an existing web session. Confirm the upload response lists **no missing** cookies — especially `SSID`. DevTools only copies **visible** cookie rows: scroll the cookies table (and check both `.google.com` and `messages.google.com`) before Select-all / copy.
 
 ### B) Pair via QR (legacy — likely unavailable)
 

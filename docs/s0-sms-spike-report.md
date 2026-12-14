@@ -58,3 +58,7 @@ Go sidecar + libgm **v0.2611.0** (AGPL): loopback HTTP/SSE, `POST /pair/qr` (leg
 - Gaia `context canceled` — HTTP request ctx aborted `SignInGaia`; fixed via process `bgCtx`.  
 - Cookie array format — Cookie-Editor arrays + cURL accepted; require SID/HSID/APISID.  
 - QR support-page URL — browser open is not pairing; in-app QR UI gone on Anton’s Messages.
+
+### DevTools TSV cookie export
+
+Chrome extensions miss HttpOnly cookies. DevTools Application→Cookies paste (tab-separated) works; **only visible rows are copied** — scroll the table and include both `.google.com` and `messages.google.com`. Anton’s second export includes **SSID** and validates `gaia_ok`. Spike parses that TSV (preferring `messages.google.com` for `OSID`).

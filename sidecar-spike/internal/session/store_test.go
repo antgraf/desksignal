@@ -3,6 +3,7 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
@@ -149,6 +150,28 @@ func TestParseCurlCookies(t *testing.T) {
 	}
 	if got["SID"] != "sid" || got["SAPISID"] != "sap" {
 		t.Fatalf("%#v", got)
+	}
+	if err := ValidateGaiaCookies(got); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseDevToolsTSV(t *testing.T) {
+	raw := strings.Join([]string{
+		"SID\tsid-val\t.google.com\t/\t2027-01-01T00:00:00.000Z\t10\t\t\t\t\t\tHigh\t",
+		"HSID\thsid-val\t.google.com\t/\t2027-01-01T00:00:00.000Z\t10\t✓\t\t\t\t\tHigh\t",
+		"SSID\tssid-val\t.google.com\t/\t2027-01-01T00:00:00.000Z\t10\t✓\t\t\t\t\tHigh\t",
+		"APISID\tapi-val\t.google.com\t/\t2027-01-01T00:00:00.000Z\t10\t\t\t\t\t\tHigh\t",
+		"SAPISID\tsap-val\t.google.com\t/\t2027-01-01T00:00:00.000Z\t10\t\t✓\t\t\t\tHigh\t",
+		"OSID\tplay-osid\tplay.google.com\t/\t2027-01-01T00:00:00.000Z\t10\t✓\t✓\t\t\t\tMedium\t",
+		"OSID\tmsg-osid\tmessages.google.com\t/\t2027-01-01T00:00:00.000Z\t10\t✓\t✓\t\t\t\tMedium\t",
+	}, "\n")
+	got, err := ParseCookiesJSON([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["OSID"] != "msg-osid" {
+		t.Fatalf("prefer messages OSID, got %q", got["OSID"])
 	}
 	if err := ValidateGaiaCookies(got); err != nil {
 		t.Fatal(err)
