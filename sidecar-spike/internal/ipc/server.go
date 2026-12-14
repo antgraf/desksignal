@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"desksignal/s0-sms-spike/internal/bridge"
+	"desksignal/s0-sms-spike/internal/session"
 )
 
 // SMSBackend is the subset of Bridge the HTTP layer needs (mocked in tests).
@@ -23,6 +25,7 @@ type SMSBackend interface {
 	Connect(ctx context.Context) error
 	Disconnect()
 	Unpair() error
+	SetCookiesJSON(data []byte) (map[string]string, error)
 }
 
 // Server is the localhost JSON HTTP + SSE interface.
@@ -46,6 +49,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events", s.auth(s.handleEvents))
 	mux.HandleFunc("POST /pair/qr", s.auth(s.handlePairQR))
 	mux.HandleFunc("POST /pair/gaia", s.auth(s.handlePairGaia))
+	mux.HandleFunc("POST /cookies", s.auth(s.handleCookies))
 	mux.HandleFunc("POST /connect", s.auth(s.handleConnect))
 	mux.HandleFunc("POST /disconnect", s.auth(s.handleDisconnect))
 	mux.HandleFunc("POST /unpair", s.auth(s.handleUnpair))
@@ -142,6 +146,30 @@ func (s *Server) handlePairGaia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "note": "watch /events for emoji then paired"})
+}
+
+func (s *Server) handleCookies(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cookies, err := s.Backend.SetCookiesJSON(body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	names := make([]string, 0, len(cookies))
+	for n := range cookies {
+		names = append(names, n)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"count":  len(cookies),
+		"names":  names,
+		"hints":  session.CookieHints(cookies),
+		"note":   "accepted flat map or Chrome-extension cookie array; values not echoed",
+	})
 }
 
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {

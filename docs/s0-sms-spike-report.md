@@ -18,7 +18,8 @@ Go sidecar wrapping **libgm** with the planned localhost IPC:
 | Capability | Implementation |
 |------------|----------------|
 | QR pair | `POST /pair/qr` → `Client.StartLogin`; emits `qr` (+ `data/pair-qr.png`) |
-| Gaia emoji pair | `POST /pair/gaia` → `Client.DoGaiaPairing`; needs `data/cookies.json`; emits `emoji` |
+| Gaia emoji pair | `POST /pair/gaia` → `Client.DoGaiaPairing`; cookies via `data/cookies.json` or `POST /cookies`; emits `emoji` |
+| Cookie import | Accepts **flat map** or **Chrome-extension array** (`Cookie-Editor` / `EditThisCookie` style `[{name,value,domain,...}]`) |
 | Live receive | libgm `WrappedMessage` → SSE/NDJSON `message_in` |
 | Encrypted session | AES-256-GCM `session.enc` + `session.key` in data-dir |
 | Restore | `-auto-connect` loads session and `Connect`s |
@@ -37,6 +38,7 @@ Pinned dependency: **`go.mau.fi/mautrix-gmessages v0.2611.0`** (AGPL-3.0). Go to
 | `GOOS=windows GOARCH=amd64` → `dist/desksignal-sms.exe` | pass (PE32+ x86-64) |
 | Localhost smoke (`/health`, `/status` with token) | pass |
 | Network reachability to Messages/Tachyon hosts | **all OK** from agent egress (`messages.google.com` 200; IM PA hosts reachable with 404 on bare GET — expected without auth) |
+| Chrome-extension cookie JSON parse | **OK** against Anton’s `messages.google.com_cookies.json` export (16 cookies incl. `SAPISID`/`SSID`; classic `SID`/`HSID`/`APISID` absent — may still work via `__Secure-*` + `SAPISID`) |
 
 ## Awaiting phone (Anton)
 

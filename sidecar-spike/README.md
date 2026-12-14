@@ -4,26 +4,17 @@ Thin Go sidecar around **libgm** (`go.mau.fi/mautrix-gmessages` **v0.2611.0**, A
 
 Exposes **loopback-only** HTTP + SSE with a random auth token (the IPC shape planned for the Tauri core).
 
-## Build
+## Prebuilt Windows binary
 
-Needs Go **1.26+** (toolchain auto-downloads via `go.mod`).
+`dist/desksignal-sms.exe` — windows/amd64, built on this agent host.
 
-```bash
-./scripts/build.sh
-# or
-go test ./...
-GOOS=windows GOARCH=amd64 go build -o dist/desksignal-sms.exe ./cmd/desksignal-sms
-# native:
-go build -o dist/desksignal-sms ./cmd/desksignal-sms
-```
-
-`dist/` is gitignored — build locally. Unsigned Windows binaries may trigger SmartScreen; Unblock via Properties if needed.
+If SmartScreen warns, that is expected for an unsigned spike binary. Unblock via Properties → Unblock, or run from an elevated PowerShell for the test only.
 
 ## Quick start (Windows / PowerShell)
 
 ```powershell
-# 1. Build (from this folder), then:
-cd path\to\sidecar-spike
+# 1. Copy the folder (or at least dist\desksignal-sms.exe) to a working directory
+cd C:\Users\Anton\Desktop\s0-sms-spike
 
 # 2. Create a data directory
 mkdir data -Force
@@ -61,30 +52,29 @@ Invoke-RestMethod -Method POST "$base/pair/qr" -Headers @{ Authorization = "Bear
 Gaia pairing needs browser cookies for an already-signed-in Messages web session.
 
 1. In Chrome (while logged into Google), open `https://messages.google.com/web` once.
-2. Export cookies for `messages.google.com` into `.\data\cookies.json` as a flat JSON object, e.g.:
+2. Export cookies with a Chrome extension (**Cookie-Editor / EditThisCookie** style JSON array is supported as-is). Prefer exporting cookies for `messages.google.com` **and** `.google.com` so `SAPISID` / `SSID` / `__Secure-*PSID` are included.
+3. Either:
+   - Save the export as `.\data\cookies.json`, **or**
+   - Upload it:
 
-```json
-{
-  "SID": "...",
-  "HSID": "...",
-  "SSID": "...",
-  "APISID": "...",
-  "SAPISID": "...",
-  "__Secure-1PSID": "...",
-  "__Secure-3PSID": "..."
-}
+```powershell
+# Chrome-extension array OR flat {"NAME":"value"} map both work
+Invoke-RestMethod -Method POST "$base/cookies" -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -InFile ".\messages.google.com_cookies.json"
 ```
 
-   (A cookie-export extension that can dump name→value for the site is fine for this spike.)
-
-3. Then:
+4. Start Gaia pairing:
 
 ```powershell
 Invoke-RestMethod -Method POST "$base/pair/gaia" -Headers @{ Authorization = "Bearer $token" }
 ```
 
-4. Watch `/events` for `emoji` — confirm the **same emoji** on the phone.
-5. Expect `paired` / `ready`, then test an incoming SMS as above.
+5. Watch `/events` for `emoji` — confirm the **same emoji** on the phone.
+6. Expect `paired` / `ready`, then test an incoming SMS as above.
+
+Supported `cookies.json` shapes:
+
+- Flat map: `{ "SAPISID": "...", "SSID": "..." }`
+- Extension array: `[ { "name": "SAPISID", "value": "...", "domain": ".google.com", ... }, ... ]`
 
 ### C) Session restore after restart
 
@@ -117,6 +107,17 @@ Copy this and fill in:
 
 **S0 is not passed until QR + emoji + receive + restore are green on your phone.**
 
+## Rebuild (optional)
+
+Needs Go **1.26+** (toolchain auto-downloads via `go.mod`).
+
+```bash
+./scripts/build.sh
+# or
+go test ./...
+GOOS=windows GOARCH=amd64 go build -o dist/desksignal-sms.exe ./cmd/desksignal-sms
+```
+
 Network-only probe (no pairing):
 
 ```bash
@@ -131,7 +132,8 @@ Network-only probe (no pairing):
 | GET | `/status` | yes | state snapshot |
 | GET | `/events` | yes | SSE (`text/event-stream`) or NDJSON if `Accept: application/x-ndjson` |
 | POST | `/pair/qr` | yes | starts QR login; emits `qr` |
-| POST | `/pair/gaia` | yes | needs `data/cookies.json`; emits `emoji` |
+| POST | `/pair/gaia` | yes | needs cookies on disk; emits `emoji` |
+| POST | `/cookies` | yes | body = flat map or Chrome-extension cookie array |
 | POST | `/connect` | yes | restore session long-poll |
 | POST | `/disconnect` | yes | stop client, keep session file |
 | POST | `/unpair` | yes | wipe session + disconnect |

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -129,7 +130,7 @@ func (s *Store) Clear() error {
 	return err
 }
 
-// SaveCookiesJSON writes a cookies.json helper file (plaintext map for Gaia prep).
+// CookiesPath is where Gaia pairing looks for browser cookies.
 func (s *Store) CookiesPath() string {
 	return filepath.Join(s.dir, "cookies.json")
 }
@@ -139,11 +140,7 @@ func (s *Store) LoadCookies() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var cookies map[string]string
-	if err := json.Unmarshal(data, &cookies); err != nil {
-		return nil, err
-	}
-	return cookies, nil
+	return ParseCookiesJSON(data)
 }
 
 func (s *Store) SaveCookies(cookies map[string]string) error {
@@ -152,6 +149,80 @@ func (s *Store) SaveCookies(cookies map[string]string) error {
 		return err
 	}
 	return os.WriteFile(s.CookiesPath(), data, 0o600)
+}
+
+// SaveCookiesRaw writes a cookies export as-is (map or Chrome-extension array),
+// after validating it parses.
+func (s *Store) SaveCookiesRaw(data []byte) (map[string]string, error) {
+	cookies, err := ParseCookiesJSON(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(s.CookiesPath(), data, 0o600); err != nil {
+		return nil, err
+	}
+	return cookies, nil
+}
+
+// cookieObject is one entry from Cookie-Editor / EditThisCookie style exports.
+type cookieObject struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Domain string `json:"domain"`
+}
+
+// ParseCookiesJSON accepts either:
+//  1. flat map: {"SAPISID":"...","SSID":"..."}
+//  2. Chrome extension array: [{"name":"SAPISID","value":"...","domain":".google.com",...}, ...]
+func ParseCookiesJSON(data []byte) (map[string]string, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return nil, errors.New("cookies JSON is empty")
+	}
+
+	switch trimmed[0] {
+	case '{':
+		var cookies map[string]string
+		if err := json.Unmarshal(trimmed, &cookies); err != nil {
+			return nil, fmt.Errorf("parse cookie map: %w", err)
+		}
+		if len(cookies) == 0 {
+			return nil, errors.New("cookie map is empty")
+		}
+		return cookies, nil
+	case '[':
+		var objs []cookieObject
+		if err := json.Unmarshal(trimmed, &objs); err != nil {
+			return nil, fmt.Errorf("parse cookie array: %w", err)
+		}
+		cookies := make(map[string]string, len(objs))
+		for _, c := range objs {
+			if c.Name == "" {
+				continue
+			}
+			cookies[c.Name] = c.Value
+		}
+		if len(cookies) == 0 {
+			return nil, errors.New("cookie array had no name/value entries")
+		}
+		return cookies, nil
+	default:
+		return nil, errors.New("cookies JSON must be an object map or an array of cookie objects")
+	}
+}
+
+// CookieHints returns soft warnings for Gaia pairing readiness (empty = looks fine).
+func CookieHints(cookies map[string]string) []string {
+	var hints []string
+	if _, ok := cookies["SAPISID"]; !ok {
+		hints = append(hints, "missing SAPISID (required for Messages web Authorization header)")
+	}
+	if _, ok := cookies["SSID"]; !ok {
+		if _, ok2 := cookies["__Secure-1PSID"]; !ok2 {
+			hints = append(hints, "missing SSID / __Secure-1PSID — export may be incomplete")
+		}
+	}
+	return hints
 }
 
 func encrypt(key, plain []byte) ([]byte, error) {

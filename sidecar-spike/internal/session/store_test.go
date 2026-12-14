@@ -109,6 +109,63 @@ func TestCookiesRoundTrip(t *testing.T) {
 	}
 }
 
+func TestParseCookiesChromeExtensionArray(t *testing.T) {
+	raw := []byte(`[
+	  {"domain":".google.com","name":"SAPISID","value":"sap-val","path":"/","secure":true},
+	  {"domain":".google.com","name":"SSID","value":"ssid-val","path":"/","httpOnly":true},
+	  {"domain":"messages.google.com","name":"OSID","value":"osid-val","path":"/"}
+	]`)
+	got, err := ParseCookiesJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["SAPISID"] != "sap-val" || got["SSID"] != "ssid-val" || got["OSID"] != "osid-val" {
+		t.Fatalf("got %#v", got)
+	}
+	hints := CookieHints(got)
+	if len(hints) != 0 {
+		t.Fatalf("unexpected hints: %v", hints)
+	}
+}
+
+func TestParseCookiesFlatMap(t *testing.T) {
+	got, err := ParseCookiesJSON([]byte(`{"SAPISID":"a","SSID":"b"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["SAPISID"] != "a" {
+		t.Fatal(got)
+	}
+}
+
+func TestParseCookiesRejectsGarbage(t *testing.T) {
+	if _, err := ParseCookiesJSON([]byte(`"nope"`)); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestLoadCookiesChromeArrayFromDisk(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`[{"name":"SAPISID","value":"x","domain":".google.com"}]`)
+	got, err := store.SaveCookiesRaw(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["SAPISID"] != "x" {
+		t.Fatal(got)
+	}
+	loaded, err := store.LoadCookies()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded["SAPISID"] != "x" {
+		t.Fatal(loaded)
+	}
+}
+
 func TestFreshAuthDataIsValid(t *testing.T) {
 	a := libgm.NewAuthData()
 	if a.RefreshKey == nil || a.RequestCrypto == nil {

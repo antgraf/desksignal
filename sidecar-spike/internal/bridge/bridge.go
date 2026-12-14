@@ -251,14 +251,39 @@ func (b *Bridge) StartPairQR(parent context.Context) (string, error) {
 	return qrURL, nil
 }
 
+// SetCookiesJSON stores a flat-map or Chrome-extension cookie export for Gaia pairing.
+func (b *Bridge) SetCookiesJSON(data []byte) (map[string]string, error) {
+	cookies, err := b.store.SaveCookiesRaw(data)
+	if err != nil {
+		return nil, err
+	}
+	b.emit(NewEvent("cookies_saved", map[string]any{
+		"count":  len(cookies),
+		"hints":  session.CookieHints(cookies),
+		"names":  cookieNames(cookies),
+	}))
+	return cookies, nil
+}
+
+func cookieNames(cookies map[string]string) []string {
+	names := make([]string, 0, len(cookies))
+	for n := range cookies {
+		names = append(names, n)
+	}
+	return names
+}
+
 // StartPairGaia begins Google-account emoji pairing. Requires cookies on AuthData.
 func (b *Bridge) StartPairGaia(parent context.Context) error {
 	cookies, err := b.store.LoadCookies()
 	if err != nil {
-		return fmt.Errorf("load cookies.json: %w (export Google Messages web cookies first)", err)
+		return fmt.Errorf("load cookies.json: %w (export Google Messages web cookies first; Cookie-Editor array or flat map both OK)", err)
 	}
 	if len(cookies) == 0 {
 		return fmt.Errorf("cookies.json is empty")
+	}
+	if hints := session.CookieHints(cookies); len(hints) > 0 {
+		b.log.Warn().Strs("hints", hints).Int("cookie_count", len(cookies)).Msg("cookies may be incomplete for Gaia")
 	}
 
 	b.mu.Lock()
