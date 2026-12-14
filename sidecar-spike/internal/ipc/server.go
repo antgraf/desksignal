@@ -163,12 +163,15 @@ func (s *Server) handleCookies(w http.ResponseWriter, r *http.Request) {
 	for n := range cookies {
 		names = append(names, n)
 	}
+	missing := session.MissingRequiredCookies(cookies)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"count":  len(cookies),
-		"names":  names,
-		"hints":  session.CookieHints(cookies),
-		"note":   "accepted flat map or Chrome-extension cookie array; values not echoed",
+		"ok":      true,
+		"count":   len(cookies),
+		"names":   names,
+		"missing": missing,
+		"gaia_ok": len(missing) == 0,
+		"hints":   session.CookieHints(cookies),
+		"note":    "accepted flat map, Chrome-extension array, or Copy-as-cURL; values not echoed. Gaia needs SID,HSID,SSID,OSID,APISID,SAPISID",
 	})
 }
 

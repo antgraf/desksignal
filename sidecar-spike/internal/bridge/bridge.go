@@ -275,9 +275,11 @@ func (b *Bridge) SetCookiesJSON(data []byte) (map[string]string, error) {
 		return nil, err
 	}
 	b.emit(NewEvent("cookies_saved", map[string]any{
-		"count":  len(cookies),
-		"hints":  session.CookieHints(cookies),
-		"names":  cookieNames(cookies),
+		"count":    len(cookies),
+		"hints":    session.CookieHints(cookies),
+		"missing":  session.MissingRequiredCookies(cookies),
+		"names":    cookieNames(cookies),
+		"gaia_ok":  session.ValidateGaiaCookies(cookies) == nil,
 	}))
 	return cookies, nil
 }
@@ -299,6 +301,9 @@ func (b *Bridge) StartPairGaia(_ context.Context) error {
 	}
 	if len(cookies) == 0 {
 		return fmt.Errorf("cookies.json is empty")
+	}
+	if err := session.ValidateGaiaCookies(cookies); err != nil {
+		return err
 	}
 	if hints := session.CookieHints(cookies); len(hints) > 0 {
 		b.log.Warn().Strs("hints", hints).Int("cookie_count", len(cookies)).Msg("cookies may be incomplete for Gaia")

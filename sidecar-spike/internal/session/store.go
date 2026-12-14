@@ -11,10 +11,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 )
+
+// RequiredGaiaCookies are the cookies mautrix/libgm expect for SignInGaia.
+// See https://docs.mau.fi/bridges/go/gmessages/authentication.html
+var RequiredGaiaCookies = []string{"SID", "HSID", "SSID", "OSID", "APISID", "SAPISID"}
 
 const (
 	sessionFileName = "session.enc"
@@ -171,9 +177,10 @@ type cookieObject struct {
 	Domain string `json:"domain"`
 }
 
-// ParseCookiesJSON accepts either:
-//  1. flat map: {"SAPISID":"...","SSID":"..."}
-//  2. Chrome extension array: [{"name":"SAPISID","value":"...","domain":".google.com",...}, ...]
+// ParseCookiesJSON accepts:
+//  1. flat map: {"SID":"...","SAPISID":"..."}
+//  2. Chrome extension array: [{"name":"SID","value":"...","domain":".google.com",...}, ...]
+//  3. a browser "Copy as cURL" command containing a Cookie header (mautrix-style)
 func ParseCookiesJSON(data []byte) (map[string]string, error) {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
@@ -207,22 +214,77 @@ func ParseCookiesJSON(data []byte) (map[string]string, error) {
 		}
 		return cookies, nil
 	default:
-		return nil, errors.New("cookies JSON must be an object map or an array of cookie objects")
+		if cookies, ok := parseCurlCookies(string(trimmed)); ok {
+			return cookies, nil
+		}
+		return nil, errors.New("cookies must be a JSON object map, Chrome-extension array, or a Copy-as-cURL command with a Cookie header")
 	}
 }
 
-// CookieHints returns soft warnings for Gaia pairing readiness (empty = looks fine).
-func CookieHints(cookies map[string]string) []string {
-	var hints []string
-	if _, ok := cookies["SAPISID"]; !ok {
-		hints = append(hints, "missing SAPISID (required for Messages web Authorization header)")
+var (
+	curlCookieHeader = regexp.MustCompile(`(?i)(?:-H|--header)\s+['"]Cookie:\s*([^'"]+)['"]`)
+	curlCookieHeader2 = regexp.MustCompile(`(?i)(?:-H|--header)\s+\$?'Cookie:\s*([^']+)'`)
+	curlCookieB      = regexp.MustCompile(`(?i)(?:-b|--cookie)\s+['"]([^'"]+)['"]`)
+)
+
+func parseCurlCookies(raw string) (map[string]string, bool) {
+	var header string
+	if m := curlCookieHeader.FindStringSubmatch(raw); len(m) == 2 {
+		header = m[1]
+	} else if m := curlCookieHeader2.FindStringSubmatch(raw); len(m) == 2 {
+		header = m[1]
+	} else if m := curlCookieB.FindStringSubmatch(raw); len(m) == 2 {
+		header = m[1]
+	} else {
+		return nil, false
 	}
-	if _, ok := cookies["SSID"]; !ok {
-		if _, ok2 := cookies["__Secure-1PSID"]; !ok2 {
-			hints = append(hints, "missing SSID / __Secure-1PSID — export may be incomplete")
+	cookies := parseCookieHeader(header)
+	return cookies, len(cookies) > 0
+}
+
+func parseCookieHeader(header string) map[string]string {
+	out := make(map[string]string)
+	for _, part := range strings.Split(header, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, val, ok := strings.Cut(part, "=")
+		if !ok || name == "" {
+			continue
+		}
+		out[strings.TrimSpace(name)] = strings.TrimSpace(val)
+	}
+	return out
+}
+
+// MissingRequiredCookies lists Gaia-required cookie names that are absent.
+func MissingRequiredCookies(cookies map[string]string) []string {
+	var missing []string
+	for _, name := range RequiredGaiaCookies {
+		if v, ok := cookies[name]; !ok || strings.TrimSpace(v) == "" {
+			missing = append(missing, name)
 		}
 	}
+	return missing
+}
+
+// CookieHints returns soft warnings (non-fatal) for Gaia pairing readiness.
+func CookieHints(cookies map[string]string) []string {
+	var hints []string
+	if _, ok := cookies["__Secure-1PSIDTS"]; !ok {
+		hints = append(hints, "optional __Secure-1PSIDTS missing — include it if Google still returns 401 after a full SID/HSID/APISID export")
+	}
 	return hints
+}
+
+// ValidateGaiaCookies returns an error if required cookies for SignInGaia are missing.
+func ValidateGaiaCookies(cookies map[string]string) error {
+	missing := MissingRequiredCookies(cookies)
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("incomplete Google cookies for Gaia (missing %s). Export while logged in via a private window at https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config — need SID, HSID, SSID, OSID, APISID, SAPISID (Cookie-Editor export of only messages.google.com is not enough). Or use QR pairing (POST /pair/qr) which needs no cookies", strings.Join(missing, ", "))
 }
 
 func encrypt(key, plain []byte) ([]byte, error) {

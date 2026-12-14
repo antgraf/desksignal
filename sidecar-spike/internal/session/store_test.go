@@ -122,9 +122,36 @@ func TestParseCookiesChromeExtensionArray(t *testing.T) {
 	if got["SAPISID"] != "sap-val" || got["SSID"] != "ssid-val" || got["OSID"] != "osid-val" {
 		t.Fatalf("got %#v", got)
 	}
-	hints := CookieHints(got)
-	if len(hints) != 0 {
-		t.Fatalf("unexpected hints: %v", hints)
+	missing := MissingRequiredCookies(got)
+	if len(missing) == 0 {
+		t.Fatal("expected missing SID/HSID/APISID")
+	}
+}
+
+func TestValidateGaiaCookies(t *testing.T) {
+	incomplete := map[string]string{"SAPISID": "x", "SSID": "y", "OSID": "z"}
+	if err := ValidateGaiaCookies(incomplete); err == nil {
+		t.Fatal("expected validation error")
+	}
+	complete := map[string]string{
+		"SID": "a", "HSID": "b", "SSID": "c", "OSID": "d", "APISID": "e", "SAPISID": "f",
+	}
+	if err := ValidateGaiaCookies(complete); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseCurlCookies(t *testing.T) {
+	raw := `curl 'https://messages.google.com/web/config' -H 'cookie: SID=sid; HSID=hsid; SSID=ssid; OSID=osid; APISID=api; SAPISID=sap'`
+	got, err := ParseCookiesJSON([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["SID"] != "sid" || got["SAPISID"] != "sap" {
+		t.Fatalf("%#v", got)
+	}
+	if err := ValidateGaiaCookies(got); err != nil {
+		t.Fatal(err)
 	}
 }
 

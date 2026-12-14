@@ -1,26 +1,9 @@
-[
-  {
-    "domain": ".google.com",
-    "name": "SAPISID",
-    "value": "replace-me",
-    "path": "/",
-    "secure": true,
-    "httpOnly": false
-  },
-  {
-    "domain": ".google.com",
-    "name": "SSID",
-    "value": "replace-me",
-    "path": "/",
-    "secure": true,
-    "httpOnly": true
-  },
-  {
-    "domain": "messages.google.com",
-    "name": "OSID",
-    "value": "replace-me",
-    "path": "/",
-    "secure": true,
-    "httpOnly": true
-  }
-]
+{
+  "SID": "replace-me",
+  "HSID": "replace-me",
+  "SSID": "replace-me",
+  "OSID": "replace-me",
+  "APISID": "replace-me",
+  "SAPISID": "replace-me",
+  "__Secure-1PSIDTS": "optional-but-include-if-present"
+}

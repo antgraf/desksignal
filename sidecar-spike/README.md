@@ -52,32 +52,35 @@ Invoke-RestMethod -Method POST "$base/pair/qr" -Headers @{ Authorization = "Bear
 
 ### B) Pair via Google-account emoji flow
 
-Gaia pairing needs browser cookies for an already-signed-in Messages web session.
+Gaia needs a **full Google login cookie set**. A Cookie-Editor dump of only `messages.google.com` is usually **not enough** (missing `SID` / `HSID` / `APISID` → Google `HTTP 401` on `SignInGaia`). Prefer **QR pairing (A)** if you just need a green S0 receive test.
 
-1. In Chrome (while logged into Google), open `https://messages.google.com/web` once.
-2. Export cookies with a Chrome extension (**Cookie-Editor / EditThisCookie** style JSON array is supported as-is). Prefer exporting cookies for `messages.google.com` **and** `.google.com` so `SAPISID` / `SSID` / `__Secure-*PSID` are included.
-3. Either:
-   - Save the export as `.\data\cookies.json`, **or**
-   - Upload it:
+Required cookie names: `SID`, `HSID`, `SSID`, `OSID`, `APISID`, `SAPISID` (optional but sometimes needed: `__Secure-1PSIDTS`).  
+Upstream guide: https://docs.mau.fi/bridges/go/gmessages/authentication.html
+
+**Recommended cookie capture (fresh private window):**
+
+1. Open a **private/incognito** window (Chrome with Device Bound Session Credentials disabled, or Firefox).
+2. Visit exactly:  
+   `https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config`  
+   and sign in. Do **not** complete device pairing in that window.
+3. Open DevTools → Network → reload → select the `config` request → **Copy → Copy as cURL (bash)**.
+4. Upload that cURL text (or a JSON object / Cookie-Editor array that includes the required names):
 
 ```powershell
-# Chrome-extension array OR flat {"NAME":"value"} map both work
-Invoke-RestMethod -Method POST "$base/cookies" -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -InFile ".\messages.google.com_cookies.json"
-```
-
-4. Start Gaia pairing:
-
-```powershell
+# After saving the cURL to curl.txt (or a JSON export that includes SID+HSID+APISID)
+Invoke-RestMethod -Method POST "$base/cookies" -Headers @{ Authorization = "Bearer $token" } -ContentType "text/plain" -InFile ".\curl.txt"
+# Response must show gaia_ok=true and missing=[]
 Invoke-RestMethod -Method POST "$base/pair/gaia" -Headers @{ Authorization = "Bearer $token" }
 ```
 
 5. Watch `/events` for `emoji` — confirm the **same emoji** on the phone.
-6. Expect `paired` / `ready`, then test an incoming SMS as above.
+6. Expect `paired` / `ready`, then test an incoming SMS.
 
-Supported `cookies.json` shapes:
+Supported cookie body shapes for `POST /cookies`:
 
-- Flat map: `{ "SAPISID": "...", "SSID": "..." }`
-- Extension array: `[ { "name": "SAPISID", "value": "...", "domain": ".google.com", ... }, ... ]`
+- Flat map JSON: `{ "SID":"...", "HSID":"...", "SSID":"...", "OSID":"...", "APISID":"...", "SAPISID":"..." }`
+- Chrome-extension array (must include the required names from `.google.com` **and** `messages.google.com`)
+- Browser **Copy as cURL** command containing a `Cookie:` header
 
 ### C) Session restore after restart
 

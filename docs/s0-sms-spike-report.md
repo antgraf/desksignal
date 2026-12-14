@@ -77,3 +77,7 @@ Checklist copy-paste lives in the README.
 ### Fix: Gaia `context canceled` (2026-12-14 evening ET)
 
 `POST /pair/gaia` (and QR/connect) incorrectly used the HTTP request context. The handler returns 200 and cancels that context, which aborted `SignInGaia` with `context canceled`. Pairing/connect now use the process-lifetime `bgCtx`. Re-download `desksignal-sms.exe` from the PR branch.
+
+### Gaia HTTP 401 (incomplete cookies)
+
+Anton’s Cookie-Editor export lacked **SID / HSID / APISID**. libgm `SignInGaia` then returns Google `HTTP 401` invalid credentials. Spike now validates required cookies before pairing, accepts Copy-as-cURL, and documents the private-window AccountChooser capture. **QR pairing remains the no-cookie path.**
