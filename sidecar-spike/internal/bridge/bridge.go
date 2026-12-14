@@ -1,0 +1,512 @@
+package bridge
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/skip2/go-qrcode"
+	"go.mau.fi/mautrix-gmessages/pkg/libgm"
+	"go.mau.fi/mautrix-gmessages/pkg/libgm/events"
+	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
+	"go.mau.fi/util/exhttp"
+
+	"desksignal/s0-sms-spike/internal/session"
+)
+
+// LibgmModuleVersion is the pinned go.mau.fi/mautrix-gmessages module version.
+const LibgmModuleVersion = "v0.2611.0"
+
+// Bridge wraps libgm behind a small IPC-friendly API.
+type Bridge struct {
+	log   zerolog.Logger
+	store *session.Store
+
+	mu     sync.Mutex
+	auth   *libgm.AuthData
+	client *libgm.Client
+	status StatusSnapshot
+
+	subsMu sync.Mutex
+	subs   map[chan Event]struct{}
+
+	pairCancel context.CancelFunc
+	bgCtx      context.Context
+	bgCancel   context.CancelFunc
+}
+
+func New(store *session.Store, log zerolog.Logger) (*Bridge, error) {
+	auth, loaded, err := store.Load()
+	if err != nil {
+		return nil, err
+	}
+	bg, cancel := context.WithCancel(context.Background())
+	b := &Bridge{
+		log:   log,
+		store: store,
+		auth:  auth,
+		subs:  make(map[chan Event]struct{}),
+		status: StatusSnapshot{
+			State:         "unpaired",
+			SessionOnDisk: loaded,
+			UpdatedAt:     time.Now().UTC(),
+			LibgmVersion:  LibgmModuleVersion,
+		},
+		bgCtx:    bg,
+		bgCancel: cancel,
+	}
+	if loaded && auth.Browser != nil && auth.TachyonAuthToken != nil {
+		b.status.State = "paired"
+		b.status.Paired = true
+		if auth.Mobile != nil {
+			b.status.PhoneID = auth.Mobile.GetSourceID()
+		}
+	}
+	return b, nil
+}
+
+func (b *Bridge) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pairCancel != nil {
+		b.pairCancel()
+		b.pairCancel = nil
+	}
+	if b.client != nil {
+		b.client.Disconnect()
+		b.client = nil
+	}
+	if b.bgCancel != nil {
+		b.bgCancel()
+	}
+}
+
+func (b *Bridge) Status() StatusSnapshot {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.status
+	if b.client != nil {
+		s.Connected = b.client.IsConnected()
+		s.Paired = b.client.IsLoggedIn() || (b.auth != nil && b.auth.Browser != nil)
+	}
+	s.SessionOnDisk = fileExists(b.store.SessionPath())
+	s.UpdatedAt = time.Now().UTC()
+	s.LibgmVersion = LibgmModuleVersion
+	return s
+}
+
+func (b *Bridge) Subscribe(buffer int) chan Event {
+	if buffer < 16 {
+		buffer = 16
+	}
+	ch := make(chan Event, buffer)
+	b.subsMu.Lock()
+	b.subs[ch] = struct{}{}
+	b.subsMu.Unlock()
+	return ch
+}
+
+func (b *Bridge) Unsubscribe(ch chan Event) {
+	b.subsMu.Lock()
+	if _, ok := b.subs[ch]; ok {
+		delete(b.subs, ch)
+		close(ch)
+	}
+	b.subsMu.Unlock()
+}
+
+func (b *Bridge) emit(evt Event) {
+	b.subsMu.Lock()
+	defer b.subsMu.Unlock()
+	for ch := range b.subs {
+		select {
+		case ch <- evt:
+		default:
+			b.log.Warn().Str("type", evt.Type).Msg("dropping event; subscriber slow")
+		}
+	}
+}
+
+func (b *Bridge) setStatus(mut func(*StatusSnapshot)) {
+	b.mu.Lock()
+	mut(&b.status)
+	b.status.UpdatedAt = time.Now().UTC()
+	snap := b.status
+	b.mu.Unlock()
+	b.emit(NewEvent("status", map[string]any{
+		"state":          snap.State,
+		"paired":         snap.Paired,
+		"connected":      snap.Connected,
+		"needs_reauth":   snap.NeedsReauth,
+		"phone_id":       snap.PhoneID,
+		"session_on_disk": snap.SessionOnDisk,
+		"last_error":     snap.LastError,
+	}))
+}
+
+func (b *Bridge) ensureClient() *libgm.Client {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.client != nil {
+		return b.client
+	}
+	cli := libgm.NewClient(b.auth, nil, b.log.With().Str("component", "libgm").Logger(), exhttp.SensibleClientSettings)
+	cli.SetEventHandler(b.onLibgmEvent)
+	b.client = cli
+	return cli
+}
+
+func (b *Bridge) resetClient() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.client != nil {
+		b.client.Disconnect()
+		b.client = nil
+	}
+}
+
+// Connect restores a persisted session and starts long-poll.
+func (b *Bridge) Connect(ctx context.Context) error {
+	auth := b.auth
+	if auth == nil || auth.Browser == nil || auth.TachyonAuthToken == nil {
+		return fmt.Errorf("no paired session on disk")
+	}
+	cli := b.ensureClient()
+	if err := cli.Connect(ctx); err != nil {
+		b.setStatus(func(s *StatusSnapshot) {
+			s.State = "needs_reauth"
+			s.NeedsReauth = true
+			s.LastError = err.Error()
+		})
+		b.emit(NewEvent("needs_reauth", map[string]any{"reason": "connect_failed", "error": err.Error()}))
+		return err
+	}
+	b.setStatus(func(s *StatusSnapshot) {
+		s.State = "paired"
+		s.Paired = true
+		s.Connected = true
+		s.NeedsReauth = false
+		s.LastError = ""
+	})
+	return nil
+}
+
+// StartPairQR begins QR pairing. Emits qr + paired / needs_reauth events.
+func (b *Bridge) StartPairQR(parent context.Context) (string, error) {
+	b.mu.Lock()
+	if b.status.State == "pairing" {
+		b.mu.Unlock()
+		return "", fmt.Errorf("pairing already in progress")
+	}
+	if b.pairCancel != nil {
+		b.pairCancel()
+		b.pairCancel = nil
+	}
+	// Fresh crypto material for a new pair attempt.
+	b.auth = libgm.NewAuthData()
+	if b.client != nil {
+		b.client.Disconnect()
+		b.client = nil
+	}
+	b.mu.Unlock()
+
+	cli := b.ensureClient()
+	ctx, cancel := context.WithCancel(parent)
+	b.mu.Lock()
+	b.pairCancel = cancel
+	b.mu.Unlock()
+
+	b.setStatus(func(s *StatusSnapshot) {
+		s.State = "pairing"
+		s.NeedsReauth = false
+		s.LastError = ""
+		s.Paired = false
+	})
+
+	qrURL, err := cli.StartLogin(ctx)
+	if err != nil {
+		cancel()
+		b.setStatus(func(s *StatusSnapshot) {
+			s.State = "error"
+			s.LastError = err.Error()
+		})
+		return "", err
+	}
+
+	qrPath := filepath.Join(b.store.Path(), "pair-qr.png")
+	if err := qrcode.WriteFile(qrURL, qrcode.Medium, 512, qrPath); err != nil {
+		b.log.Warn().Err(err).Msg("failed to write QR PNG; URL still usable")
+		qrPath = ""
+	}
+
+	b.emit(NewEvent("qr", map[string]any{
+		"url":      qrURL,
+		"png_path": qrPath,
+	}))
+	return qrURL, nil
+}
+
+// StartPairGaia begins Google-account emoji pairing. Requires cookies on AuthData.
+func (b *Bridge) StartPairGaia(parent context.Context) error {
+	cookies, err := b.store.LoadCookies()
+	if err != nil {
+		return fmt.Errorf("load cookies.json: %w (export Google Messages web cookies first)", err)
+	}
+	if len(cookies) == 0 {
+		return fmt.Errorf("cookies.json is empty")
+	}
+
+	b.mu.Lock()
+	if b.status.State == "pairing" {
+		b.mu.Unlock()
+		return fmt.Errorf("pairing already in progress")
+	}
+	if b.pairCancel != nil {
+		b.pairCancel()
+		b.pairCancel = nil
+	}
+	b.auth = libgm.NewAuthData()
+	b.auth.SetCookies(cookies)
+	if b.client != nil {
+		b.client.Disconnect()
+		b.client = nil
+	}
+	b.mu.Unlock()
+
+	cli := b.ensureClient()
+	ctx, cancel := context.WithCancel(parent)
+	b.mu.Lock()
+	b.pairCancel = cancel
+	b.mu.Unlock()
+
+	b.setStatus(func(s *StatusSnapshot) {
+		s.State = "pairing"
+		s.NeedsReauth = false
+		s.LastError = ""
+		s.Paired = false
+	})
+
+	go func() {
+		err := cli.DoGaiaPairing(ctx, func(emoji string) {
+			b.emit(NewEvent("emoji", map[string]any{"emoji": emoji}))
+		})
+		if err != nil {
+			b.log.Err(err).Msg("gaia pairing failed")
+			b.setStatus(func(s *StatusSnapshot) {
+				s.State = "error"
+				s.LastError = err.Error()
+			})
+			b.emit(NewEvent("error", map[string]any{"message": err.Error(), "phase": "gaia_pair"}))
+		}
+	}()
+	return nil
+}
+
+// Disconnect tears down the live client without wiping the session file.
+func (b *Bridge) Disconnect() {
+	b.mu.Lock()
+	if b.pairCancel != nil {
+		b.pairCancel()
+		b.pairCancel = nil
+	}
+	if b.client != nil {
+		b.client.Disconnect()
+		b.client = nil
+	}
+	b.mu.Unlock()
+	b.setStatus(func(s *StatusSnapshot) {
+		s.Connected = false
+		if s.State == "pairing" {
+			s.State = "unpaired"
+		}
+	})
+}
+
+// Unpair clears session on disk and disconnects.
+func (b *Bridge) Unpair() error {
+	b.Disconnect()
+	if err := b.store.Clear(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.auth = libgm.NewAuthData()
+	b.mu.Unlock()
+	b.setStatus(func(s *StatusSnapshot) {
+		s.State = "unpaired"
+		s.Paired = false
+		s.Connected = false
+		s.NeedsReauth = false
+		s.PhoneID = ""
+		s.SessionOnDisk = false
+		s.LastError = ""
+	})
+	b.emit(NewEvent("unpaired", nil))
+	return nil
+}
+
+func (b *Bridge) persist() {
+	b.mu.Lock()
+	auth := b.auth
+	b.mu.Unlock()
+	if auth == nil {
+		return
+	}
+	if err := b.store.Save(auth); err != nil {
+		b.log.Err(err).Msg("failed to persist session")
+		b.emit(NewEvent("error", map[string]any{"message": err.Error(), "phase": "persist"}))
+		return
+	}
+	b.setStatus(func(s *StatusSnapshot) {
+		s.SessionOnDisk = true
+	})
+}
+
+func (b *Bridge) onLibgmEvent(raw any) {
+	switch evt := raw.(type) {
+	case *events.PairSuccessful:
+		phoneID := evt.PhoneID
+		b.setStatus(func(s *StatusSnapshot) {
+			s.State = "paired"
+			s.Paired = true
+			s.NeedsReauth = false
+			s.PhoneID = phoneID
+			s.LastError = ""
+		})
+		b.persist()
+		b.emit(NewEvent("paired", map[string]any{"phone_id": phoneID}))
+
+	case *events.AuthTokenRefreshed:
+		b.persist()
+		b.emit(NewEvent("auth_token_refreshed", nil))
+
+	case *events.ClientReady:
+		b.setStatus(func(s *StatusSnapshot) {
+			s.State = "paired"
+			s.Paired = true
+			s.Connected = true
+		})
+		b.emit(NewEvent("ready", map[string]any{"session_id": evt.SessionID}))
+
+	case *events.BrowserActive:
+		b.emit(NewEvent("browser_active", map[string]any{"session_id": evt.SessionID}))
+
+	case *libgm.WrappedMessage:
+		if evt.IsOld {
+			return
+		}
+		b.emit(NewEvent("message_in", messagePayload(evt.Message)))
+
+	case *gmproto.RevokePairData:
+		b.handleRevocation("revoked", fmt.Sprintf("pair revoked: %v", evt.GetRevokedDevice()))
+
+	case *events.GaiaLoggedOut:
+		b.handleRevocation("gaia_logged_out", "Google Messages session logged out")
+
+	case *events.ListenFatalError:
+		msg := evt.Error.Error()
+		if looksLikeAuthFailure(msg) {
+			b.handleRevocation("listen_fatal_auth", msg)
+			return
+		}
+		b.setStatus(func(s *StatusSnapshot) {
+			s.LastError = msg
+			s.Connected = false
+		})
+		b.emit(NewEvent("error", map[string]any{"message": msg, "phase": "listen"}))
+
+	case *events.ListenTemporaryError:
+		b.emit(NewEvent("listen_temporary_error", map[string]any{"error": evt.Error.Error()}))
+
+	case *events.ListenRecovered:
+		b.emit(NewEvent("listen_recovered", nil))
+
+	case *events.PhoneNotResponding:
+		b.emit(NewEvent("phone_not_responding", nil))
+
+	case *events.PhoneRespondingAgain:
+		b.emit(NewEvent("phone_responding_again", nil))
+
+	default:
+		b.log.Debug().Type("evt", raw).Msg("unhandled libgm event")
+	}
+}
+
+func (b *Bridge) handleRevocation(reason, detail string) {
+	b.resetClient()
+	_ = b.store.Clear()
+	b.mu.Lock()
+	b.auth = libgm.NewAuthData()
+	b.mu.Unlock()
+	b.setStatus(func(s *StatusSnapshot) {
+		s.State = "needs_reauth"
+		s.NeedsReauth = true
+		s.Paired = false
+		s.Connected = false
+		s.SessionOnDisk = false
+		s.LastError = detail
+	})
+	b.emit(NewEvent("needs_reauth", map[string]any{
+		"reason": reason,
+		"detail": detail,
+	}))
+}
+
+func messagePayload(msg *gmproto.Message) map[string]any {
+	text := extractText(msg)
+	from := ""
+	if p := msg.GetSenderParticipant(); p != nil {
+		from = firstNonEmpty(p.GetFormattedNumber(), p.GetFullName(), p.GetFirstName())
+		if from == "" && p.GetID() != nil {
+			from = p.GetID().GetNumber()
+		}
+	}
+	return map[string]any{
+		"id":              msg.GetMessageID(),
+		"conversation_id": msg.GetConversationID(),
+		"participant_id":  msg.GetParticipantID(),
+		"from":            from,
+		"text":            text,
+		"timestamp_ms":    msg.GetTimestamp(),
+		"subject":         msg.GetSubject(),
+	}
+}
+
+func extractText(msg *gmproto.Message) string {
+	var parts []string
+	for _, info := range msg.GetMessageInfo() {
+		if mc := info.GetMessageContent(); mc != nil {
+			if c := mc.GetContent(); c != "" {
+				parts = append(parts, c)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func looksLikeAuthFailure(msg string) bool {
+	l := strings.ToLower(msg)
+	return strings.Contains(l, "invalid authentication") ||
+		strings.Contains(l, "permission") ||
+		strings.Contains(l, "unauthenticated") ||
+		strings.Contains(l, "not logged in") ||
+		strings.Contains(l, "no auth token")
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
