@@ -37,26 +37,11 @@ Invoke-RestMethod "$base/status" -Headers @{ Authorization = "Bearer $token" }
 curl.exe -N -H "Authorization: Bearer $token" -H "Accept: text/event-stream" "$base/events"
 ```
 
-### A) Pair via QR
+### A) Pair via Google-account emoji flow (**primary — use this**)
 
-**Do not open the `qr_url` in a desktop browser.** It is a `support.google.com/messages/?p=web_computer#?c=…` link; a normal browser only shows Google’s help article. The `#?c=…` payload is meant for the **Google Messages in-app QR scanner**.
+On current Google Messages, **Device pairing has no QR scanner** (only “go to messages.google.com” + paired devices). That matches [mautrix](https://docs.mau.fi/bridges/go/gmessages/authentication.html): QR login appears killed. Visiting `messages.google.com` after removing a paired Chrome session correctly shows **emoji** pairing — the spike must use the same Gaia path.
 
-Upstream note: [mautrix docs](https://docs.mau.fi/bridges/go/gmessages/authentication.html) say Google may have **killed QR login**. If the phone scanner never pairs, skip to **Gaia (B)**.
-
-1. Keep `/events` open, then:
-
-```powershell
-Invoke-RestMethod -Method POST "$base/pair/qr" -Headers @{ Authorization = "Bearer $token" }
-```
-
-2. On the PC, open the image file `.\data\pair-qr.png` (full screen helps).
-3. On the phone: **Google Messages → ⋮ Menu → Device pairing → QR code scanner** → point at `pair-qr.png` (not the generic Camera app unless it hands off into Messages).
-4. Watch `/events` for `paired`, then `ready`. QR codes expire ~30s — if nothing happens, `POST /pair/qr` again for a fresh code.
-5. From another phone or a contact, send yourself an SMS. Expect `message_in` with `text` / `from`.
-
-### B) Pair via Google-account emoji flow
-
-Gaia needs a **full Google login cookie set**. A Cookie-Editor dump of only `messages.google.com` is usually **not enough** (missing `SID` / `HSID` / `APISID` → Google `HTTP 401` on `SignInGaia`). If QR is dead on your phone build, **Gaia is the path that still works** (per mautrix).
+Gaia needs a **full Google login cookie set**. A Cookie-Editor dump of only `messages.google.com` is **not enough** (missing `SID` / `HSID` / `APISID` → Google `HTTP 401` on `SignInGaia`).
 
 Required cookie names: `SID`, `HSID`, `SSID`, `OSID`, `APISID`, `SAPISID` (optional but sometimes needed: `__Secure-1PSIDTS`).  
 Upstream guide: https://docs.mau.fi/bridges/go/gmessages/authentication.html
@@ -77,7 +62,7 @@ Invoke-RestMethod -Method POST "$base/cookies" -Headers @{ Authorization = "Bear
 Invoke-RestMethod -Method POST "$base/pair/gaia" -Headers @{ Authorization = "Bearer $token" }
 ```
 
-5. Watch `/events` for `emoji` — confirm the **same emoji** on the phone.
+5. Watch `/events` for `emoji` — confirm the **same emoji** on the phone (same UX as the official website).
 6. Expect `paired` / `ready`, then test an incoming SMS.
 
 Supported cookie body shapes for `POST /cookies`:
@@ -85,6 +70,12 @@ Supported cookie body shapes for `POST /cookies`:
 - Flat map JSON: `{ "SID":"...", "HSID":"...", "SSID":"...", "OSID":"...", "APISID":"...", "SAPISID":"..." }`
 - Chrome-extension array (must include the required names from `.google.com` **and** `messages.google.com`)
 - Browser **Copy as cURL** command containing a `Cookie:` header
+
+**Tip:** If Chrome is already paired, either unpair it in Messages first or capture cookies from a **separate private profile** via the AccountChooser URL above so you don’t fight an existing web session.
+
+### B) Pair via QR (legacy — likely unavailable)
+
+`POST /pair/qr` still talks to libgm, but **current Messages builds show no in-app QR scanner**. Opening `qr_url` in a browser only shows Google’s support page. Keep this path only for archaeology; do not expect it to work for S0.
 
 ### C) Session restore after restart
 
@@ -106,16 +97,16 @@ Copy this and fill in:
 ```
 [ ] Binary starts; boot JSON shows base_url + token
 [ ] GET /health → ok
-[ ] GET /status → unpaired initially (or paired if session restored)
-[ ] QR pair: pair-qr.png or qr_url works; phone confirms; event "paired"
+[ ] Device pairing UI has no QR scanner (confirm Google killed QR on this phone)
+[ ] POST /cookies with AccountChooser cURL → gaia_ok true (SID/HSID/APISID present)
+[ ] Gaia emoji pair → event "emoji" then "paired"
 [ ] Incoming SMS → event "message_in" with correct text (real-time)
 [ ] Restart exe → session restores without re-pair; SMS still arrives
-[ ] Gaia emoji pair works (optional if QR already green; still required for S0 go)
 [ ] Unpair on phone → event "needs_reauth"
 [ ] Any errors / SmartScreen / phone Messages weirdness: _______________
 ```
 
-**S0 is not passed until QR + emoji + receive + restore are green on your phone.**
+**Amended S0 gate:** Gaia + receive + restore + needs_reauth (QR documented unavailable).
 
 ## Rebuild (optional)
 
