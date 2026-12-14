@@ -74,6 +74,8 @@ Supported cookie body shapes for `POST /cookies`:
 
 **Tip:** If Chrome is already paired, either unpair it in Messages first or capture cookies from a **separate private profile** via the AccountChooser URL above so you don’t fight an existing web session. Confirm the upload response lists **no missing** cookies — especially `SSID`. DevTools only copies **visible** cookie rows: scroll the cookies table (and check both `.google.com` and `messages.google.com`) before Select-all / copy.
 
+**If you get `HTTP 403: The caller does not have permission`:** cookies were accepted locally (`gaia_ok: true`) but Google refused `SignInGaia`. Common cause: **Chrome Device Bound Session Credentials** — cookie values work inside Chrome (messages.google.com emoji works) but **cannot be replayed** by the Go sidecar. Fix: capture cookies from **Firefox private window** (or Chrome with DBSC disabled) using the AccountChooser→`/web/config` URL above, immediately `POST /cookies` + `/pair/gaia`. Also confirm the phone’s Messages app is signed into the same Google account.
+
 ### B) Pair via QR (legacy — likely unavailable)
 
 `POST /pair/qr` still talks to libgm, but **current Messages builds show no in-app QR scanner**. Opening `qr_url` in a browser only shows Google’s support page. Keep this path only for archaeology; do not expect it to work for S0.

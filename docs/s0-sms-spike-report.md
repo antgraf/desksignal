@@ -62,3 +62,7 @@ Go sidecar + libgm **v0.2611.0** (AGPL): loopback HTTP/SSE, `POST /pair/qr` (leg
 ### DevTools TSV cookie export
 
 Chrome extensions miss HttpOnly cookies. DevTools Application→Cookies paste (tab-separated) works; **only visible rows are copied** — scroll the table and include both `.google.com` and `messages.google.com`. Anton’s second export includes **SSID** and validates `gaia_ok`. Spike parses that TSV (preferring `messages.google.com` for `OSID`).
+
+### Gaia HTTP 403 permission
+
+With a complete cookie set (`gaia_ok: true`), Anton hit `HTTP 403: 7: The caller does not have permission` on `SignInGaia`. mautrix maps this to “account doesn’t seem to have permission to use Google Messages for Web”. Since first-party messages.google.com emoji works for him, the likely cause is **Chrome Device Bound Session Credentials** (cookies not replayable outside Chrome) or a non-AccountChooser cookie capture. Mitigation: **Firefox private-window** AccountChooser→`/web/config` fresh export; spike now surfaces that guidance in the error event and calls `FetchConfig` before Gaia.

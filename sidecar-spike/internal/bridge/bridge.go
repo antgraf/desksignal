@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -342,19 +343,51 @@ func (b *Bridge) StartPairGaia(_ context.Context) error {
 	})
 
 	go func() {
+		// mautrix does FetchConfig before StartGaiaPairing so cookies can refresh.
+		if err := cli.FetchConfig(ctx); err != nil {
+			msg := explainGaiaErr(err)
+			b.log.Err(err).Msg("gaia FetchConfig failed")
+			b.setStatus(func(s *StatusSnapshot) {
+				s.State = "error"
+				s.LastError = msg
+			})
+			b.emit(NewEvent("error", map[string]any{"message": msg, "phase": "gaia_config"}))
+			return
+		}
 		err := cli.DoGaiaPairing(ctx, func(emoji string) {
 			b.emit(NewEvent("emoji", map[string]any{"emoji": emoji}))
 		})
 		if err != nil {
+			msg := explainGaiaErr(err)
 			b.log.Err(err).Msg("gaia pairing failed")
 			b.setStatus(func(s *StatusSnapshot) {
 				s.State = "error"
-				s.LastError = err.Error()
+				s.LastError = msg
 			})
-			b.emit(NewEvent("error", map[string]any{"message": err.Error(), "phase": "gaia_pair"}))
+			b.emit(NewEvent("error", map[string]any{"message": msg, "phase": "gaia_pair"}))
 		}
 	}()
 	return nil
+}
+
+func explainGaiaErr(err error) string {
+	switch {
+	case errors.Is(err, events.ErrCallerNoPermission):
+		return "Google rejected Gaia SignIn (HTTP 403: caller does not have permission). " +
+			"Cookies may be Device-Bound (Chrome DBSC) and won't replay outside the browser, " +
+			"or this Google account/session isn't eligible for Messages for Web via third-party clients. " +
+			"Retry with a FRESH Firefox private-window capture from " +
+			"https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config " +
+			"(sign in, reload config, Copy as cURL or DevTools cookie rows — do not finish pairing in that window). " +
+			"On Chrome, disable Device Bound Session Credentials, or use Firefox. " +
+			"Also ensure Messages on the phone has account pairing / the same Google account signed in."
+	case errors.Is(err, events.ErrInvalidCredentials):
+		return "Google rejected cookies (invalid credentials). Re-export a fresh set; do not reuse rotated Chrome cookies."
+	case errors.Is(err, libgm.ErrNoDevicesFound):
+		return "No phone devices found for Gaia pairing. On the phone open Google Messages, ensure you're signed into the same Google account, and that device/account pairing is available."
+	default:
+		return err.Error()
+	}
 }
 
 // Disconnect tears down the live client without wiping the session file.
