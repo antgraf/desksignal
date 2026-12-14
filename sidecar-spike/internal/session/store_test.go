@@ -129,6 +129,17 @@ func TestParseCookiesChromeExtensionArray(t *testing.T) {
 	}
 }
 
+func TestGaiaCookieSubset(t *testing.T) {
+	in := map[string]string{"SID": "a", "HSID": "b", "SSID": "c", "OSID": "d", "APISID": "e", "SAPISID": "f", "_ga": "noise", "NID": "noise"}
+	out := GaiaCookieSubset(in)
+	if out["_ga"] != "" || out["NID"] != "" {
+		t.Fatalf("noise leaked: %#v", out)
+	}
+	if err := ValidateGaiaCookies(out); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidateGaiaCookies(t *testing.T) {
 	incomplete := map[string]string{"SAPISID": "x", "SSID": "y", "OSID": "z"}
 	if err := ValidateGaiaCookies(incomplete); err == nil {

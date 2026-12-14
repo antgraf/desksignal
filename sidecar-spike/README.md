@@ -74,7 +74,12 @@ Supported cookie body shapes for `POST /cookies`:
 
 **Tip:** If Chrome is already paired, either unpair it in Messages first or capture cookies from a **separate private profile** via the AccountChooser URL above so you don’t fight an existing web session. Confirm the upload response lists **no missing** cookies — especially `SSID`. DevTools only copies **visible** cookie rows: scroll the cookies table (and check both `.google.com` and `messages.google.com`) before Select-all / copy.
 
-**If you get `HTTP 403: The caller does not have permission`:** cookies were accepted locally (`gaia_ok: true`) but Google refused `SignInGaia`. Common cause: **Chrome Device Bound Session Credentials** — cookie values work inside Chrome (messages.google.com emoji works) but **cannot be replayed** by the Go sidecar. Fix: capture cookies from **Firefox private window** (or Chrome with DBSC disabled) using the AccountChooser→`/web/config` URL above, immediately `POST /cookies` + `/pair/gaia`. Also confirm the phone’s Messages app is signed into the same Google account.
+**If you get `HTTP 403: The caller does not have permission`:** cookies were accepted locally (`gaia_ok: true`) and `/web/config` works, but Google refused `SignInGaia`. After a Firefox private capture this is **not** just Chrome DBSC. Check in order:
+
+1. On the phone: Messages → profile → **Device pairing** → if you see **Switch to Google Account pairing**, switch to that (QR-only mode blocks Gaia).
+2. Watch `/events` for `gaia_config` — `email` must match the Google account signed into Messages on the phone.
+3. Unpair **all** web/tablet devices, keep Messages open on Wi‑Fi, then recapture cookies and pair immediately.
+4. If first-party `messages.google.com` emoji still works but the sidecar keeps 403-ing, treat **S0 Gaia as blocked for this account/client** and decide companion-fallback vs pause SMS.
 
 ### B) Pair via QR (legacy — likely unavailable)
 

@@ -22,6 +22,24 @@ import (
 // See https://docs.mau.fi/bridges/go/gmessages/authentication.html
 var RequiredGaiaCookies = []string{"SID", "HSID", "SSID", "OSID", "APISID", "SAPISID"}
 
+// OptionalGaiaCookies are helpful extras often present in working browser sessions.
+var OptionalGaiaCookies = []string{"__Secure-1PSIDTS", "__Secure-1PSID", "__Secure-1PAPISID", "__Secure-3PSID", "__Secure-3PAPISID", "__Secure-OSID"}
+
+// GaiaCookieSubset keeps only cookies relevant to Gaia/Messages auth.
+func GaiaCookieSubset(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string)
+	keep := append(append([]string{}, RequiredGaiaCookies...), OptionalGaiaCookies...)
+	for _, name := range keep {
+		if v, ok := in[name]; ok && strings.TrimSpace(v) != "" {
+			out[name] = v
+		}
+	}
+	return out
+}
+
 const (
 	sessionFileName = "session.enc"
 	keyFileName     = "session.key"

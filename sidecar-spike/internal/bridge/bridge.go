@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/skip2/go-qrcode"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
@@ -343,6 +344,13 @@ func (b *Bridge) StartPairGaia(_ context.Context) error {
 	})
 
 	go func() {
+		// Narrow cookie jar to Gaia essentials (avoid odd third-party cookies).
+		b.mu.Lock()
+		if b.auth != nil {
+			b.auth.SetCookies(session.GaiaCookieSubset(b.auth.Cookies))
+		}
+		b.mu.Unlock()
+
 		// mautrix does FetchConfig before StartGaiaPairing so cookies can refresh.
 		if err := cli.FetchConfig(ctx); err != nil {
 			msg := explainGaiaErr(err)
@@ -354,17 +362,38 @@ func (b *Bridge) StartPairGaia(_ context.Context) error {
 			b.emit(NewEvent("error", map[string]any{"message": msg, "phase": "gaia_config"}))
 			return
 		}
+		// libgm builds device id as messages-web-{SessionID}. A nil UUID becomes
+		// all zeros and Google may reject SignInGaia with permission denied.
+		if b.auth != nil && b.auth.SessionID == uuid.Nil {
+			b.auth.SessionID = uuid.New()
+			b.log.Info().Str("session_id", b.auth.SessionID.String()).Msg("generated SessionID after config lacked device id")
+		}
+		email := ""
+		if cli.Config != nil && cli.Config.GetDeviceInfo() != nil {
+			email = cli.Config.GetDeviceInfo().GetEmail()
+		}
+		b.emit(NewEvent("gaia_config", map[string]any{
+			"email":            email,
+			"session_id":       b.auth.SessionID.String(),
+			"has_device_info":  cli.Config != nil && cli.Config.GetDeviceInfo() != nil,
+			"note":             "Confirm this email matches the Google account signed into Messages on the phone",
+		}))
+
 		err := cli.DoGaiaPairing(ctx, func(emoji string) {
 			b.emit(NewEvent("emoji", map[string]any{"emoji": emoji}))
 		})
 		if err != nil {
 			msg := explainGaiaErr(err)
-			b.log.Err(err).Msg("gaia pairing failed")
+			b.log.Err(err).Str("config_email", email).Msg("gaia pairing failed")
 			b.setStatus(func(s *StatusSnapshot) {
 				s.State = "error"
 				s.LastError = msg
 			})
-			b.emit(NewEvent("error", map[string]any{"message": msg, "phase": "gaia_pair"}))
+			b.emit(NewEvent("error", map[string]any{
+				"message":      msg,
+				"phase":        "gaia_pair",
+				"config_email": email,
+			}))
 		}
 	}()
 	return nil
@@ -374,13 +403,14 @@ func explainGaiaErr(err error) string {
 	switch {
 	case errors.Is(err, events.ErrCallerNoPermission):
 		return "Google rejected Gaia SignIn (HTTP 403: caller does not have permission). " +
-			"Cookies may be Device-Bound (Chrome DBSC) and won't replay outside the browser, " +
-			"or this Google account/session isn't eligible for Messages for Web via third-party clients. " +
-			"Retry with a FRESH Firefox private-window capture from " +
-			"https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config " +
-			"(sign in, reload config, Copy as cURL or DevTools cookie rows — do not finish pairing in that window). " +
-			"On Chrome, disable Device Bound Session Credentials, or use Firefox. " +
-			"Also ensure Messages on the phone has account pairing / the same Google account signed in."
+			"Cookies worked for /web/config but SignInGaia was refused. Check: " +
+			"(1) Phone Messages → profile → Device pairing is in Google Account pairing mode " +
+			"(not QR-only; use “Switch to Google Account pairing” if shown). " +
+			"(2) Same Google account on phone and in the gaia_config email event. " +
+			"(3) Unpair all web/tablet devices, keep Messages open on Wi‑Fi, retry with a brand-new " +
+			"Firefox private AccountChooser→/web/config cookie capture. " +
+			"(4) If first-party messages.google.com emoji works but this keeps 403-ing, " +
+			"Google may be blocking unofficial clients for this account — S0 Gaia path blocked."
 	case errors.Is(err, events.ErrInvalidCredentials):
 		return "Google rejected cookies (invalid credentials). Re-export a fresh set; do not reuse rotated Chrome cookies."
 	case errors.Is(err, libgm.ErrNoDevicesFound):

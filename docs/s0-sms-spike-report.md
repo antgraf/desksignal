@@ -66,3 +66,7 @@ Chrome extensions miss HttpOnly cookies. DevTools Application→Cookies paste (t
 ### Gaia HTTP 403 permission
 
 With a complete cookie set (`gaia_ok: true`), Anton hit `HTTP 403: 7: The caller does not have permission` on `SignInGaia`. mautrix maps this to “account doesn’t seem to have permission to use Google Messages for Web”. Since first-party messages.google.com emoji works for him, the likely cause is **Chrome Device Bound Session Credentials** (cookies not replayable outside Chrome) or a non-AccountChooser cookie capture. Mitigation: **Firefox private-window** AccountChooser→`/web/config` fresh export; spike now surfaces that guidance in the error event and calls `FetchConfig` before Gaia.
+
+### Gaia 403 persists on Firefox (2026-12-14 evening)
+
+Firefox private-window cookies still yield `SignInGaia` **HTTP 403 permission**. So this is likely **not** Chrome DBSC alone. Next diagnostics in spike: emit `gaia_config.email`, ensure non-nil `SessionID` before Gaia, send only Gaia cookie subset. Phone must be in **Google Account pairing** mode. If that still 403s while first-party web emoji works, unofficial-client Gaia may be blocked for this account → S0 SMS path at serious risk.
