@@ -50,13 +50,13 @@ Canonical concept: [`concept-and-plan.md`](concept-and-plan.md). Helper details:
 - **Chat default:** OpenAI-compatible cloud (base URL + key); Ollama optional
 - **SMS impl:** separate helper process, JSON lines on stdin/stdout. No libgm, no local port
 - **S0:** passed on December 22, 2026. The libgm sidecar was removed
+- **License:** MIT
 
 ## Still open (defaults)
 
-1. **License** — the repo is AGPL-3.0 from the libgm plan. The helper does not use libgm. Keep AGPL or relicense
-2. **SMS soak** — day-long run, PC sleep, phone offline. Not reported yet
-3. **Jev offline** — rules-only + queue
-4. **Default chat model id** — documented suggestion only; fully user-configurable
+1. **SMS soak** — day-long run, PC sleep, phone offline. Postponed until the first prototype is ready
+2. **Jev offline** — rules-only + queue
+3. **Default chat model id** — documented suggestion only; fully user-configurable
 
 ## Stack / IPC
 

@@ -6,7 +6,7 @@ Reads and sends SMS/RCS from a Windows desktop app by running the official Googl
 Your app  <- JSON lines over stdin/stdout ->  desksignal-messages.exe  ->  messages.google.com  ->  phone
 ```
 
-**Status:** on a Windows PC with a paired phone, sign-in, listing, reading and sending all worked, and reading is prompt. A day-long run has not been reported. See [What has been tested](#what-has-been-tested).
+**Status:** on a Windows PC with a paired phone, sign-in, listing, reading and sending all worked, and reading is prompt. The day-long run is postponed until the first prototype is ready. See [What has been tested](#what-has-been-tested).
 
 ## Try it
 
@@ -43,7 +43,7 @@ sendto +12125550100 Hello
 
 ### 4. Leave it running
 
-Keep the sample open for a day, including a PC sleep and some time with the phone offline. `desksignal-soak.log`, next to the program, records states and message counts. It holds no names or message text, so it is safe to share.
+This check is postponed until the first prototype is ready. When it runs, keep the sample open for a day, including a PC sleep and some time with the phone offline. `desksignal-soak.log`, next to the program, records states and message counts. It holds no names or message text, so it is safe to share.
 
 ### Afterwards
 
@@ -126,4 +126,4 @@ Set `CHROME_PATH` if Playwright does not find Chrome. Run the helper with `--dev
 | Client library and the helper's request handling | 20 tests pass |
 | The packaged programs with the real WebView2 Runtime 159, under Wine on Linux | Receive, list, read, send, refusals, pause recovery, sign-out and offline start work against the stand-in page |
 
-A day-long run has not been reported. Under Wine the window stayed blank and the browser process stopped after about 25 seconds. Those did not happen on the Windows PC.
+The day-long run is postponed until the first prototype is ready. Under Wine the window stayed blank and the browser process stopped after about 25 seconds. Those did not happen on the Windows PC.

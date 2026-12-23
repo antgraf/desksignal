@@ -10,7 +10,7 @@ Desktop **communications control plane** for Gmail and Android SMS/RCS: triage n
 
 The SMS path is chosen. On a Windows PC with a paired phone, the helper signed in, listed conversations, read a thread, and sent a reply. The earlier libgm sidecar spike is removed.
 
-Still open for SMS: a day-long run, including PC sleep and the phone going offline. The desktop app itself is not built yet.
+The day-long run, including PC sleep and the phone going offline, is postponed until the first prototype is ready. The desktop app itself is not built yet.
 
 See:
 
@@ -21,4 +21,4 @@ See:
 
 ## License
 
-The repository is under AGPL-3.0. See [`LICENSE`](LICENSE). That license was adopted when the plan depended on libgm. The helper does not use libgm. Whether to keep AGPL is still open.
+MIT. See [`LICENSE`](LICENSE).

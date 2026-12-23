@@ -127,7 +127,7 @@ One-line: *“Your inbox and texts, filtered and actionable, without opening ano
 
 ### Licensing
 
-The repository currently carries **AGPL-3.0**, chosen when the plan depended on libgm. The helper does not link libgm and does not copy that code. Whether to keep AGPL is an open decision.
+The repository is under the **MIT License**. AGPL-3.0 was used only while the plan depended on libgm. The current tree does not link libgm and does not copy that code.
 
 ---
 
@@ -209,16 +209,14 @@ OpenAI-compatible streaming chat (base URL + key); tools over mail/SMS/calendar/
 3. **One active web session** — opening Messages in another browser takes the session from the helper.
 4. **BYO Gmail OAuth** setup friction.
 5. **Jev/chat cloud privacy** + redaction bugs.
-6. **License** — AGPL is still the repo license even though libgm is gone.
 
 ---
 
 ## 13. Remaining open questions (defaults)
 
-1. **Project license** — keep AGPL-3.0, or choose another license now that libgm is not used.
-2. **SMS soak** — day-long run, including PC sleep and phone offline. Not reported yet.
-3. **Jev offline behavior** — rules-only + queue for Jev when Gateway is down.
-4. **Chat model id default** — user-configurable; suggest a cheap OpenAI-compatible model in docs.
+1. **SMS soak** — day-long run, including PC sleep and phone offline. Postponed until the first prototype is ready.
+2. **Jev offline behavior** — rules-only + queue for Jev when Gateway is down.
+3. **Chat model id default** — user-configurable; suggest a cheap OpenAI-compatible model in docs.
 
 SMS send is no longer open: the phone test sent a reply, so v0 includes send.
 
