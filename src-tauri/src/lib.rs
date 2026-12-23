@@ -1,11 +1,13 @@
 mod platform;
 
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use desksignal_core::{
-    app_data_dir, database_path, load_settings, resolve_helper_path, save_settings, Autostart,
-    HelperSnapshot, HelperSupervisor, Notifier, Settings, Tray,
+    app_data_dir, database_path, list_sms_events, load_settings, record_sms_event, resolve_helper_path,
+    save_settings, Autostart, Conversation, HelperEvent, HelperSnapshot, HelperSupervisor, Notifier,
+    SendResult, Settings, SmsMessage, StoredSmsEvent, Tray,
 };
 use rusqlite::Connection;
 use tauri::menu::{Menu, MenuItem};
@@ -22,7 +24,6 @@ struct AppState {
     tray: TauriTray,
     autostart: TauriAutostart,
     notifier: TauriNotifier,
-    // Held so the secrets port stays part of the running app. M1 does not store keys yet.
     _secrets: KeyringSecrets,
 }
 
@@ -33,6 +34,7 @@ struct Snapshot {
     helper: HelperSnapshot,
     launch_at_login: bool,
     data_dir: String,
+    events: Vec<StoredSmsEvent>,
 }
 
 fn current_exe_dir() -> Option<PathBuf> {
@@ -72,12 +74,20 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
     let data_dir = app_data_dir()
         .map(|path| path.display().to_string())
         .unwrap_or_default();
+    let events = {
+        let db = state
+            .db
+            .lock()
+            .map_err(|_| "The database is unavailable.".to_string())?;
+        list_sms_events(&db, 30).map_err(|err| err.to_string())?
+    };
     publish_tray(&state);
     Ok(Snapshot {
         settings,
         helper: state.helper.snapshot(),
         launch_at_login,
         data_dir,
+        events,
     })
 }
 
@@ -86,6 +96,46 @@ fn refresh_status(state: State<AppState>) -> Result<HelperSnapshot, String> {
     let snapshot = state.helper.refresh_status().map_err(|err| err.to_string())?;
     let _ = state.tray.set_status(&snapshot.tray_label);
     Ok(snapshot)
+}
+
+#[tauri::command]
+fn show_messages(state: State<AppState>) -> Result<(), String> {
+    state.helper.show().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn hide_messages(state: State<AppState>) -> Result<(), String> {
+    state.helper.hide().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn sign_out_messages(state: State<AppState>) -> Result<(), String> {
+    state.helper.sign_out().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn list_conversations(state: State<AppState>) -> Result<Vec<Conversation>, String> {
+    state
+        .helper
+        .list_conversations(25)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn list_messages(state: State<AppState>, conversation_id: String) -> Result<Vec<SmsMessage>, String> {
+    state
+        .helper
+        .list_messages(&conversation_id, 25)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn send_reply(state: State<AppState>, conversation_id: String, text: String) -> Result<SendResult, String> {
+    // One attempt only. An `unknown` result is returned to the UI and is not sent again here.
+    state
+        .helper
+        .send(&conversation_id, &text)
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -130,6 +180,42 @@ fn stop_helper(app: &AppHandle) {
     }
 }
 
+fn handle_helper_event(app: &AppHandle, event: HelperEvent) {
+    // The helper can emit before setup finishes managing state.
+    let mut state = app.try_state::<AppState>();
+    for _ in 0..50 {
+        if state.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        state = app.try_state::<AppState>();
+    }
+    let Some(state) = state else {
+        return;
+    };
+    match event {
+        HelperEvent::Message(message) => {
+            let stored = state
+                .db
+                .lock()
+                .ok()
+                .and_then(|db| record_sms_event(&db, &message).ok())
+                .unwrap_or(false);
+            let notifications = state
+                .settings
+                .lock()
+                .map(|settings| settings.notifications_enabled)
+                .unwrap_or(false);
+            if stored && notifications {
+                // The notification shows the sender and text. Message text is not written to logs.
+                let _ = state.notifier.notify(&message.from, &message.text);
+            }
+        }
+        HelperEvent::State(_) | HelperEvent::Fatal(_) | HelperEvent::Stopped => publish_tray(&state),
+        HelperEvent::Warning { .. } => {}
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -145,22 +231,33 @@ pub fn run() {
 
             let handle = app.handle().clone();
             let autostart = TauriAutostart::new(handle.clone());
-            // Keep the OS launch setting aligned with what SQLite already stored.
             let _ = autostart.set_enabled(settings.launch_at_login);
+
+            let (event_tx, event_rx) = mpsc::channel::<HelperEvent>();
+            let event_app = handle.clone();
+            std::thread::spawn(move || {
+                while let Ok(event) = event_rx.recv() {
+                    handle_helper_event(&event_app, event);
+                }
+            });
 
             let settings_handle = Arc::new(Mutex::new(settings.clone()));
             let settings_lookup = Arc::clone(&settings_handle);
-            let helper = HelperSupervisor::start(
+            let helper = HelperSupervisor::start_with_events(
                 move || {
                     let settings = settings_lookup.lock().ok()?.clone();
                     locate_helper(&settings)
                 },
                 vec!["--stdio".into()],
+                move |event| {
+                    let _ = event_tx.send(event);
+                },
             );
 
             let show = MenuItem::with_id(app, "show", "Open DeskSignal", true, None::<&str>)?;
+            let sign_in = MenuItem::with_id(app, "sign-in", "Open Google Messages", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &sign_in, &quit])?;
             let icon = app.default_window_icon().cloned();
             let mut tray = TrayIconBuilder::with_id("main")
                 .menu(&menu)
@@ -168,6 +265,12 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main(app),
+                    "sign-in" => {
+                        show_main(app);
+                        if let Some(state) = app.try_state::<AppState>() {
+                            let _ = state.helper.show();
+                        }
+                    }
                     "quit" => {
                         stop_helper(app);
                         app.exit(0);
@@ -215,6 +318,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             refresh_status,
+            show_messages,
+            hide_messages,
+            sign_out_messages,
+            list_conversations,
+            list_messages,
+            send_reply,
             save_app_settings,
             test_notification
         ])

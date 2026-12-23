@@ -13,6 +13,14 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sms_events (
+    id INTEGER PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    body TEXT NOT NULL,
+    source TEXT NOT NULL,
+    received_at TEXT NOT NULL
+);
 ";
 
 pub fn open_database(path: &Path) -> Result<Connection> {
@@ -32,9 +40,19 @@ pub fn open_database(path: &Path) -> Result<Connection> {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
-    if version < 1 {
+    if version < 2 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sms_events (
+                id INTEGER PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                sender TEXT NOT NULL,
+                body TEXT NOT NULL,
+                source TEXT NOT NULL,
+                received_at TEXT NOT NULL
+            );",
+        )?;
         conn.execute(
-            "INSERT INTO meta (key, value) VALUES ('schema_version', '1')
+            "INSERT INTO meta (key, value) VALUES ('schema_version', '2')
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [],
         )?;
@@ -54,17 +72,17 @@ mod tests {
         let version: String = conn
             .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, "1");
+        assert_eq!(version, "2");
         // Opening again is idempotent.
         drop(conn);
         let conn = open_database(&path).unwrap();
         let tables: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings')",
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 2);
+        assert_eq!(tables, 3);
     }
 }

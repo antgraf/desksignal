@@ -10,7 +10,7 @@ Desktop **communications control plane** for Gmail and Android SMS/RCS: triage n
 
 The SMS path is chosen. On a Windows PC with a paired phone, the helper signed in, listed conversations, read a thread, and sent a reply. The earlier libgm sidecar spike is removed.
 
-The desktop skeleton is in progress: a Tauri tray app, SQLite settings, and a status check against `desksignal-messages.exe`. Sign-in, reading, and sending from the app are the next milestone.
+The desktop app can sign in to Google Messages, store incoming texts, list and read conversations, send a reply, and sign out. The tray shows the helper state.
 
 The day-long run, including PC sleep and the phone going offline, is postponed until the first prototype is ready.
 
@@ -21,6 +21,7 @@ See:
 - [`docs/s0-sms-spike-report.md`](docs/s0-sms-spike-report.md) — SMS gate result
 - [`sms-web-helper/`](sms-web-helper/) — the Messages helper, its JSON interface, and how to try it
 - [`docs/m1-windows-test.md`](docs/m1-windows-test.md) — how to try the Windows tray skeleton
+- [`docs/m2-windows-test.md`](docs/m2-windows-test.md) — how to try SMS in the Windows app
 
 ## Desktop app
 
@@ -34,7 +35,7 @@ npm run build --prefix ui
 npx tauri build
 ```
 
-On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, and a fake helper that speaks the same JSON lines. A Windows zip is produced with `scripts/package-m1-win.sh` after the Messages helper has been published.
+On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, and a fake helper that speaks the same JSON lines. A Windows zip is produced with `scripts/package-m2-win.sh` after the Messages helper has been published. A send that returns `unknown` is not retried.
 
 ## License
 

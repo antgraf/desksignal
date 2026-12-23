@@ -14,10 +14,10 @@
       {
         "label": "main",
         "title": "DeskSignal",
-        "width": 560,
-        "height": 680,
-        "minWidth": 420,
-        "minHeight": 520,
+        "width": 760,
+        "height": 860,
+        "minWidth": 480,
+        "minHeight": 560,
         "visible": false,
         "resizable": true
       }
@@ -36,6 +36,6 @@
       "icons/icon.ico"
     ],
     "shortDescription": "DeskSignal",
-    "longDescription": "Windows tray skeleton for DeskSignal."
+    "longDescription": "Windows tray app for DeskSignal SMS."
   }
 }
