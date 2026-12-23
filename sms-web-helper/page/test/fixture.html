@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8"><title>Fixture</title>
+<!-- Minimal stand-in for Google's client: same element names and attributes, invented behaviour. -->
+<div id="app"></div>
+<script>
+const base = '/web/u/0', $ = s => document.querySelector(s);
+const db = window.db = {
+  42: { name: 'Alex', snippet: 'See you soon', unread: false, messages: [{ id: 'm1', text: 'See you soon' }, { id: 'm2', text: 'Thanks!', out: true, status: 'delivered' }] },
+  43: { name: 'Bank', snippet: 'Old alert', unread: false, readonly: true, messages: [{ id: 'b1', text: 'Old alert' }] },
+};
+window.sends = []; window.mode = { status: 'sent', swallow: false }; window.view = 'app'; window.dialogText = '';
+let nextId = 100;
+const esc = t => t.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`);
+const row = (id, c) => `<mws-conversation-list-item><a data-e2e-conversation data-e2e-is-unread="${c.unread}" data-e2e-is-muted="false" href="${base}/conversations/${id}">
+  <h2><span data-e2e-conversation-name>${esc(c.name)}</span></h2><div data-e2e-conversation-snippet>${esc(c.snippet)}</div><mws-relative-timestamp>9:41 PM</mws-relative-timestamp></a></mws-conversation-list-item>`;
+const bubble = m => `<mws-message-wrapper msg-id="${m.id}" is-outgoing="${!!m.out}"><div data-e2e-message-wrapper-core data-e2e-message-rcs="${!!m.rcs}"><div data-e2e-text-message-content><div class="text-msg">${esc(m.text)}</div></div>
+  <mws-message-status><div data-e2e-message-status><mws-absolute-timestamp>9:41 PM</mws-absolute-timestamp>${m.status === 'failed' ? '<div class="failed">Not sent</div>' : m.status ? `<i data-e2e-${m.status}-status-icon></i>` : ''}</div></mws-message-status></div></mws-message-wrapper>`;
+const list = () => `<mws-conversations-list>${Object.entries(db).map(([id, c]) => row(id, c)).join('')}</mws-conversations-list>`;
+function thread(id) {
+  const c = db[id]; if (!c) return '';
+  return `<div data-e2e-header-title>${esc(c.header ?? c.name)}</div><div data-e2e-messages-list>${c.messages.map(bubble).join('')}</div>` +
+    (c.readonly ? '<div data-e2e-compose-readonly>Read only</div>' : `<div contenteditable="true" data-e2e-message-input-box>${esc(c.draft ?? '')}</div><button data-e2e-send-text-button disabled>Send</button>`);
+}
+const render = window.render = () => {
+  const path = location.pathname.replace(/^\/web(\/u\/\d+)?/, ''), id = /^\/conversations\/([^/]+)$/.exec(path)?.[1];
+  if (view === 'welcome') { $('#app').innerHTML = '<div data-e2e-welcome-page-container>Sign in</div>'; return; }
+  if (view === 'broken') { $('#app').innerHTML = '<main>New layout</main>'; return; }
+  $('#app').innerHTML = list() + (view === 'offline' ? '<div data-e2e-phone-no-connection-banner></div>' : '') +
+    (dialogText ? `<div role="dialog">${dialogText}</div>` : '') +
+    (id === 'new' ? '<input data-e2e-contact-input>' : id ? thread(id) : '');
+  $('[data-e2e-message-input-box]')?.addEventListener('input', e => { $('[data-e2e-send-text-button]').disabled = !e.target.innerText.trim(); });
+  $('[data-e2e-send-text-button]')?.addEventListener('click', () => {
+    const text = $('[data-e2e-message-input-box]').innerText; sends.push({ id, text });
+    if (mode.swallow) return;
+    const m = { id: 'tmp' + nextId++, text, out: true, rcs: id === '42', status: 'sending' };
+    db[id].messages.push(m); render();
+    setTimeout(() => { m.id = 'm' + nextId++; m.status = mode.status; render(); }, 300);
+  });
+  $('[data-e2e-contact-input]')?.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    db[77] = { name: 'New', header: window.newHeader ?? e.target.value, snippet: '', unread: false, messages: [] };
+    history.pushState(null, '', base + '/conversations/77'); render();
+  });
+};
+document.addEventListener('click', e => { const a = e.target.closest('a'); if (a) { e.preventDefault(); history.pushState(null, '', a.href); render(); } });
+addEventListener('popstate', render);
+window.receive = (id, text, { notify = true, title } = {}) => {
+  Object.assign(db[id], { snippet: text, unread: true }); db[id].messages.push({ id: 'in' + nextId++, text }); render();
+  if (notify) new Notification(title ?? db[id].name, { body: text, tag: 'cid:' + id });
+};
+render();
+</script>

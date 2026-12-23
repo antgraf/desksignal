@@ -1,0 +1,7 @@
+{
+  "name": "desksignal-page-bridge-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test test/bridge.test.js" },
+  "devDependencies": { "playwright-core": "1.61.0" }
+}
