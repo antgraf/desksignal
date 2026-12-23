@@ -22,7 +22,7 @@ todos:
     status: pending
   - id: m4-google-calendar
     content: "M4 — Google Calendar: CalendarProvider + Google impl, local reminders"
-    status: pending
+    status: in_progress
   - id: m5-jev
     content: "M5 — Jev: TypeSafe cloud default via Gateway evaluate; redaction; cache; thresholds; local classifier interface stub"
     status: pending

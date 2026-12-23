@@ -1,0 +1,262 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+
+type CalendarStatus = {
+  provider: string;
+  hasClient: boolean;
+  connected: boolean;
+  detail: string | null;
+};
+
+type CalendarEvent = {
+  id: string;
+  calendarId: string;
+  title: string;
+  description: string;
+  start: string;
+  end: string;
+  htmlLink: string | null;
+};
+
+type CalendarReminder = {
+  id: number;
+  provider: string;
+  eventId: string;
+  title: string;
+  fireAt: string;
+  firedAt: string | null;
+};
+
+function localInputToRfc3339(value: string): string {
+  const date = new Date(value);
+  const offsetMin = -date.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMin);
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00${sign}${hh}:${mm}`;
+}
+
+export function CalendarView() {
+  const [status, setStatus] = useState<CalendarStatus | null>(null);
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [reminders, setReminders] = useState<CalendarReminder[]>([]);
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [minutesBefore, setMinutesBefore] = useState("10");
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function loadStatus() {
+    const next = await invoke<CalendarStatus>("calendar_status");
+    setStatus(next);
+    if (next.connected) {
+      const listed = await invoke<CalendarEvent[]>("list_calendar_events");
+      setEvents(listed);
+    } else {
+      setEvents([]);
+    }
+    const stored = await invoke<CalendarReminder[]>("list_calendar_reminders");
+    setReminders(stored);
+  }
+
+  useEffect(() => {
+    void loadStatus().catch((err) => setError(String(err)));
+  }, []);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await action();
+      setError(null);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveClient() {
+    await run(async () => {
+      await invoke("save_calendar_client", { clientId, clientSecret });
+      setClientSecret("");
+      setNote("Google OAuth client saved in the secret store.");
+      await loadStatus();
+    });
+  }
+
+  async function connect() {
+    await run(async () => {
+      setNote("Finish Google sign-in in the browser, then return here.");
+      const next = await invoke<CalendarStatus>("connect_google_calendar");
+      setStatus(next);
+      setNote("Google Calendar is connected.");
+      await loadStatus();
+    });
+  }
+
+  async function disconnect() {
+    await run(async () => {
+      await invoke("disconnect_google_calendar");
+      setNote("Google Calendar is disconnected.");
+      await loadStatus();
+    });
+  }
+
+  async function createEvent() {
+    await run(async () => {
+      const created = await invoke<CalendarEvent>("create_calendar_event", {
+        title,
+        description,
+        start: localInputToRfc3339(start),
+        end: localInputToRfc3339(end),
+        reminderMinutes: Number(minutesBefore),
+      });
+      setNote(`Created “${created.title}”. A local reminder is scheduled.`);
+      setTitle("");
+      setDescription("");
+      await loadStatus();
+    });
+  }
+
+  return (
+    <>
+      <section className="card">
+        <h2>Google Calendar</h2>
+        <p className="muted">
+          Create an event on your primary calendar and keep a local reminder. Other calendar providers can use
+          the same calendar interface later.
+        </p>
+        <p>
+          {status?.connected ? "Connected" : "Not connected"}
+          {status?.hasClient ? " · OAuth client saved" : " · OAuth client needed"}
+        </p>
+        {status?.detail ? <p className="muted">{status.detail}</p> : null}
+        <p className="muted">
+          In Google Cloud, enable the Calendar API and create a Desktop OAuth client. DeskSignal stores the
+          client and tokens in the OS secret store.
+        </p>
+        <label>
+          OAuth client ID
+          <input
+            type="text"
+            value={clientId}
+            placeholder={status?.hasClient ? "Saved. Paste again to replace." : "….apps.googleusercontent.com"}
+            onChange={(event) => setClientId(event.target.value)}
+          />
+        </label>
+        <label>
+          OAuth client secret
+          <input
+            type="password"
+            value={clientSecret}
+            placeholder="Optional with PKCE. Leave empty to keep the saved secret."
+            onChange={(event) => setClientSecret(event.target.value)}
+          />
+        </label>
+        <div className="row">
+          <button type="button" disabled={busy || !clientId.trim()} onClick={() => void saveClient()}>
+            Save Google client
+          </button>
+          <button type="button" disabled={busy || !status?.hasClient} onClick={() => void connect()}>
+            Connect Google Calendar
+          </button>
+          <button type="button" className="secondary" disabled={busy || !status?.connected} onClick={() => void disconnect()}>
+            Disconnect
+          </button>
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Create event</h2>
+        <label>
+          Title
+          <input type="text" value={title} disabled={!status?.connected || busy} onChange={(event) => setTitle(event.target.value)} />
+        </label>
+        <label>
+          Description
+          <input
+            type="text"
+            value={description}
+            disabled={!status?.connected || busy}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </label>
+        <label>
+          Start
+          <input
+            type="datetime-local"
+            value={start}
+            disabled={!status?.connected || busy}
+            onChange={(event) => setStart(event.target.value)}
+          />
+        </label>
+        <label>
+          End
+          <input
+            type="datetime-local"
+            value={end}
+            disabled={!status?.connected || busy}
+            onChange={(event) => setEnd(event.target.value)}
+          />
+        </label>
+        <label>
+          Local reminder, minutes before
+          <input
+            type="text"
+            value={minutesBefore}
+            disabled={!status?.connected || busy}
+            onChange={(event) => setMinutesBefore(event.target.value)}
+          />
+        </label>
+        <div className="row">
+          <button
+            type="button"
+            disabled={busy || !status?.connected || !title.trim() || !start || !end}
+            onClick={() => void createEvent()}
+          >
+            Create event and reminder
+          </button>
+        </div>
+        {note ? <p className="muted">{note}</p> : null}
+        {error ? <p className="error">{error}</p> : null}
+      </section>
+
+      <section className="card">
+        <h2>Upcoming</h2>
+        {events.length === 0 ? <p className="muted">No upcoming events loaded.</p> : null}
+        <ul className="list">
+          {events.map((event) => (
+            <li key={event.id}>
+              <strong>{event.title}</strong>
+              <div className="muted">
+                {event.start} → {event.end}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="card">
+        <h2>Local reminders</h2>
+        {reminders.length === 0 ? <p className="muted">No local reminders yet.</p> : null}
+        <ul className="list">
+          {reminders.map((reminder) => (
+            <li key={reminder.id}>
+              <strong>{reminder.title}</strong>
+              <div className="muted">
+                {reminder.firedAt ? `Notified at ${reminder.firedAt}` : `Fires at ${reminder.fireAt}`}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
+  );
+}

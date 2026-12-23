@@ -21,6 +21,15 @@ CREATE TABLE IF NOT EXISTS sms_events (
     source TEXT NOT NULL,
     received_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS calendar_reminders (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    fire_at TEXT NOT NULL,
+    fired_at TEXT,
+    created_at TEXT NOT NULL
+);
 ";
 
 pub fn open_database(path: &Path) -> Result<Connection> {
@@ -57,6 +66,24 @@ pub fn open_database(path: &Path) -> Result<Connection> {
             [],
         )?;
     }
+    if version < 3 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS calendar_reminders (
+                id INTEGER PRIMARY KEY,
+                provider TEXT NOT NULL,
+                event_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                fire_at TEXT NOT NULL,
+                fired_at TEXT,
+                created_at TEXT NOT NULL
+            );",
+        )?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('schema_version', '3')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [],
+        )?;
+    }
     Ok(conn)
 }
 
@@ -70,19 +97,23 @@ mod tests {
         let path = dir.path().join("desksignal.db");
         let conn = open_database(&path).unwrap();
         let version: String = conn
-            .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |row| row.get(0))
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
-        assert_eq!(version, "2");
+        assert_eq!(version, "3");
         // Opening again is idempotent.
         drop(conn);
         let conn = open_database(&path).unwrap();
         let tables: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events')",
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events', 'calendar_reminders')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 3);
+        assert_eq!(tables, 4);
     }
 }

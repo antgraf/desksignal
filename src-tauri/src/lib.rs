@@ -5,9 +5,12 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use desksignal_core::{
-    app_data_dir, database_path, list_sms_events, load_settings, record_sms_event, resolve_helper_path,
-    save_settings, Autostart, Conversation, HelperEvent, HelperSnapshot, HelperSupervisor, Notifier,
-    SendResult, Settings, SmsMessage, StoredSmsEvent, Tray,
+    app_data_dir, database_path, fire_due_reminders, insert_reminder, list_reminders,
+    list_sms_events, load_oauth_client, load_settings, record_sms_event, reminder_fire_at,
+    resolve_helper_path, save_oauth_client, save_settings, utc_now_rfc3339, Autostart,
+    CalendarEvent, CalendarProvider, CalendarReminder, Conversation, GoogleCalendar,
+    GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, NewCalendarEvent, NewReminder,
+    Notifier, SendResult, Settings, SmsMessage, StoredSmsEvent, Tray,
 };
 use rusqlite::Connection;
 use tauri::menu::{Menu, MenuItem};
@@ -15,7 +18,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
-use platform::{KeyringSecrets, TauriAutostart, TauriNotifier, TauriTray};
+use platform::{open_url, KeyringSecrets, TauriAutostart, TauriNotifier, TauriTray};
 
 struct AppState {
     db: Mutex<Connection>,
@@ -24,7 +27,17 @@ struct AppState {
     tray: TauriTray,
     autostart: TauriAutostart,
     notifier: TauriNotifier,
-    _secrets: KeyringSecrets,
+    secrets: Arc<KeyringSecrets>,
+    calendar: Arc<GoogleCalendar>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CalendarStatus {
+    provider: String,
+    has_client: bool,
+    connected: bool,
+    detail: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -70,7 +83,10 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
         .lock()
         .map_err(|_| "Settings are unavailable.".to_string())?
         .clone();
-    let launch_at_login = state.autostart.is_enabled().unwrap_or(settings.launch_at_login);
+    let launch_at_login = state
+        .autostart
+        .is_enabled()
+        .unwrap_or(settings.launch_at_login);
     let data_dir = app_data_dir()
         .map(|path| path.display().to_string())
         .unwrap_or_default();
@@ -93,7 +109,10 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
 
 #[tauri::command]
 fn refresh_status(state: State<AppState>) -> Result<HelperSnapshot, String> {
-    let snapshot = state.helper.refresh_status().map_err(|err| err.to_string())?;
+    let snapshot = state
+        .helper
+        .refresh_status()
+        .map_err(|err| err.to_string())?;
     let _ = state.tray.set_status(&snapshot.tray_label);
     Ok(snapshot)
 }
@@ -122,7 +141,10 @@ fn list_conversations(state: State<AppState>) -> Result<Vec<Conversation>, Strin
 }
 
 #[tauri::command]
-fn list_messages(state: State<AppState>, conversation_id: String) -> Result<Vec<SmsMessage>, String> {
+fn list_messages(
+    state: State<AppState>,
+    conversation_id: String,
+) -> Result<Vec<SmsMessage>, String> {
     state
         .helper
         .list_messages(&conversation_id, 25)
@@ -130,7 +152,11 @@ fn list_messages(state: State<AppState>, conversation_id: String) -> Result<Vec<
 }
 
 #[tauri::command]
-fn send_reply(state: State<AppState>, conversation_id: String, text: String) -> Result<SendResult, String> {
+fn send_reply(
+    state: State<AppState>,
+    conversation_id: String,
+    text: String,
+) -> Result<SendResult, String> {
     // One attempt only. An `unknown` result is returned to the UI and is not sent again here.
     state
         .helper
@@ -174,6 +200,141 @@ fn test_notification(state: State<AppState>) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+fn calendar_status_of(state: &AppState) -> Result<CalendarStatus, String> {
+    let has_client = load_oauth_client(state.secrets.as_ref())
+        .map_err(|err| err.to_string())?
+        .is_some();
+    let connected = state
+        .calendar
+        .is_connected()
+        .map_err(|err| err.to_string())?;
+    Ok(CalendarStatus {
+        provider: state.calendar.id().to_string(),
+        has_client,
+        connected,
+        detail: if connected {
+            None
+        } else if has_client {
+            Some("Connect Google Calendar to create events.".into())
+        } else {
+            Some("Save a Google Desktop OAuth client, then connect.".into())
+        },
+    })
+}
+
+#[tauri::command]
+fn calendar_status(state: State<AppState>) -> Result<CalendarStatus, String> {
+    calendar_status_of(&state)
+}
+
+#[tauri::command]
+fn save_calendar_client(
+    state: State<AppState>,
+    client_id: String,
+    client_secret: String,
+) -> Result<(), String> {
+    let secret = if client_secret.trim().is_empty() {
+        load_oauth_client(state.secrets.as_ref())
+            .map_err(|err| err.to_string())?
+            .map(|client| client.client_secret)
+            .unwrap_or_default()
+    } else {
+        client_secret
+    };
+    save_oauth_client(state.secrets.as_ref(), &client_id, &secret).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn connect_google_calendar(state: State<'_, AppState>) -> Result<CalendarStatus, String> {
+    let calendar = Arc::clone(&state.calendar);
+    let pending = calendar.begin_connect().map_err(|err| err.to_string())?;
+    open_url(&pending.authorization_url).map_err(|err| err.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || calendar.finish_connect(pending))
+        .await
+        .map_err(|_| "Google Calendar sign-in stopped.".to_string())?
+        .map_err(|err| err.to_string())?;
+    calendar_status_of(&state)
+}
+
+#[tauri::command]
+fn disconnect_google_calendar(state: State<AppState>) -> Result<CalendarStatus, String> {
+    state.calendar.disconnect().map_err(|err| err.to_string())?;
+    calendar_status_of(&state)
+}
+
+#[tauri::command]
+fn list_calendar_events(state: State<AppState>) -> Result<Vec<CalendarEvent>, String> {
+    state
+        .calendar
+        .list_upcoming(20)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn create_calendar_event(
+    state: State<AppState>,
+    title: String,
+    description: String,
+    start: String,
+    end: String,
+    reminder_minutes: i64,
+) -> Result<CalendarEvent, String> {
+    let created = state
+        .calendar
+        .create_event(&NewCalendarEvent {
+            title,
+            description,
+            start,
+            end,
+        })
+        .map_err(|err| err.to_string())?;
+    let fire_at =
+        reminder_fire_at(&created.start, reminder_minutes).map_err(|err| err.to_string())?;
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| "The database is unavailable.".to_string())?;
+    insert_reminder(
+        &db,
+        &NewReminder {
+            provider: state.calendar.id().to_string(),
+            event_id: created.id.clone(),
+            title: created.title.clone(),
+            fire_at,
+        },
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(created)
+}
+
+#[tauri::command]
+fn list_calendar_reminders(state: State<AppState>) -> Result<Vec<CalendarReminder>, String> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| "The database is unavailable.".to_string())?;
+    list_reminders(&db, 30).map_err(|err| err.to_string())
+}
+
+fn start_reminder_loop(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let Some(state) = app.try_state::<AppState>() else {
+            continue;
+        };
+        let enabled = state
+            .settings
+            .lock()
+            .map(|settings| settings.notifications_enabled)
+            .unwrap_or(false);
+        let now = utc_now_rfc3339();
+        let db = state.db.lock();
+        if let Ok(db) = db {
+            let _ = fire_due_reminders(&db, &state.notifier, enabled, &now);
+        }
+    });
+}
+
 fn stop_helper(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.helper.shutdown();
@@ -211,7 +372,9 @@ fn handle_helper_event(app: &AppHandle, event: HelperEvent) {
                 let _ = state.notifier.notify(&message.from, &message.text);
             }
         }
-        HelperEvent::State(_) | HelperEvent::Fatal(_) | HelperEvent::Stopped => publish_tray(&state),
+        HelperEvent::State(_) | HelperEvent::Fatal(_) | HelperEvent::Stopped => {
+            publish_tray(&state)
+        }
         HelperEvent::Warning { .. } => {}
     }
 }
@@ -226,7 +389,8 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app_data_dir().map_err(|err| err.to_string())?;
             std::fs::create_dir_all(&data_dir).map_err(|err| err.to_string())?;
-            let db = desksignal_core::open_database(&database_path(&data_dir)).map_err(|err| err.to_string())?;
+            let db = desksignal_core::open_database(&database_path(&data_dir))
+                .map_err(|err| err.to_string())?;
             let settings = load_settings(&db).map_err(|err| err.to_string())?;
 
             let handle = app.handle().clone();
@@ -255,7 +419,8 @@ pub fn run() {
             );
 
             let show = MenuItem::with_id(app, "show", "Open DeskSignal", true, None::<&str>)?;
-            let sign_in = MenuItem::with_id(app, "sign-in", "Open Google Messages", true, None::<&str>)?;
+            let sign_in =
+                MenuItem::with_id(app, "sign-in", "Open Google Messages", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &sign_in, &quit])?;
             let icon = app.default_window_icon().cloned();
@@ -292,17 +457,22 @@ pub fn run() {
             }
             tray.build(app)?;
 
+            let secrets = Arc::new(KeyringSecrets);
+            let calendar = GoogleCalendar::new(secrets.clone(), GoogleEndpoints::production())
+                .map_err(|err| err.to_string())?;
             let state = AppState {
                 db: Mutex::new(db),
                 settings: settings_handle,
                 helper,
                 tray: TauriTray::new(handle.clone()),
                 autostart,
-                notifier: TauriNotifier::new(handle),
-                _secrets: KeyringSecrets,
+                notifier: TauriNotifier::new(handle.clone()),
+                secrets,
+                calendar: Arc::new(calendar),
             };
             publish_tray(&state);
             app.manage(state);
+            start_reminder_loop(handle);
 
             if let Some(window) = app.get_webview_window("main") {
                 let window_handle = window.clone();
@@ -325,7 +495,14 @@ pub fn run() {
             list_messages,
             send_reply,
             save_app_settings,
-            test_notification
+            test_notification,
+            calendar_status,
+            save_calendar_client,
+            connect_google_calendar,
+            disconnect_google_calendar,
+            list_calendar_events,
+            create_calendar_event,
+            list_calendar_reminders
         ])
         .build(tauri::generate_context!())
         .expect("DeskSignal failed to start")

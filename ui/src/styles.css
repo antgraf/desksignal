@@ -59,7 +59,9 @@ label {
 }
 
 button,
-input[type="text"] {
+input[type="text"],
+input[type="password"],
+input[type="datetime-local"] {
   font: inherit;
 }
 
@@ -76,7 +78,9 @@ button.secondary {
   background: #2b3d4f;
 }
 
-input[type="text"] {
+input[type="text"],
+input[type="password"],
+input[type="datetime-local"] {
   width: 100%;
   background: #101820;
   color: #e7eef6;

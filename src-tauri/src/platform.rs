@@ -49,7 +49,11 @@ impl Autostart for TauriAutostart {
 
     fn set_enabled(&self, enabled: bool) -> Result<()> {
         let launcher = self.app.autolaunch();
-        let result = if enabled { launcher.enable() } else { launcher.disable() };
+        let result = if enabled {
+            launcher.enable()
+        } else {
+            launcher.disable()
+        };
         result.map_err(|err| Error::msg(format!("Could not change launch-at-login ({err}).")))
     }
 }
@@ -76,6 +80,27 @@ impl Notifier for TauriNotifier {
     }
 }
 
+/// Open a URL in the system browser. Used for Google Calendar sign-in.
+pub fn open_url(url: &str) -> Result<()> {
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", url]);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command
+        .spawn()
+        .map_err(|err| Error::msg(format!("Could not open the browser ({err}).")))?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
 pub struct KeyringSecrets;
 
 impl SecretStore for KeyringSecrets {
