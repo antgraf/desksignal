@@ -6,7 +6,7 @@ Reads and sends SMS/RCS from a Windows desktop app by running the official Googl
 Your app  <- JSON lines over stdin/stdout ->  desksignal-messages.exe  ->  messages.google.com  ->  phone
 ```
 
-**Status:** not yet tried with a Google account, a phone or real Windows. See [What has been tested](#what-has-been-tested).
+**Status:** sign-in, pairing, listing and reading worked on a Windows PC with a phone. The first build could not send; this build fixes that and still needs a phone retest. See [What has been tested](#what-has-been-tested).
 
 ## Try it
 
@@ -73,7 +73,7 @@ helper.Start();
 | `status` | | `state`, `version` |
 | `show`, `hide` | | Opens or hides the Google Messages window |
 | `conversations.list` | `limit` | `conversations` that the page has loaded |
-| `messages.list` | `conversationId`, `limit` | `messages` that the page has loaded, oldest first |
+| `messages.list` | `conversationId`, `limit` | the newest `messages` the page has loaded, oldest first. It returns as soon as those are on screen |
 | `send` | `conversationId` or `to`, `text`, `allowContactMatch` | `status`, `messageId`, `kind`, `conversationId` |
 | `sign_out` | | Clears the helper's browser profile |
 
@@ -121,8 +121,9 @@ Set `CHROME_PATH` if Playwright does not find Chrome. Run the helper with `--dev
 
 | Test | Result |
 |---|---|
-| Page script against a stand-in page in Chrome | 14 tests pass |
+| Windows PC, signed-in phone, first build | Sign-in, pairing, listing and reading worked. Pairing survived closing the helper. A reply was not sent: the helper waited, then reported it unconfirmed. Reading a conversation was slow |
+| Page script against a stand-in page in Chrome | 15 tests pass. The stand-in ignores script-made clicks and Enter, as Google Messages does |
 | Client library and the helper's request handling | 20 tests pass |
-| The packaged programs with the real WebView2 Runtime 159, under Wine on Linux | Live site loads and reports `signed_out`. Against the stand-in page: receive, list, read, send, refusals, pause recovery, sign-out and offline start work |
+| The packaged programs with the real WebView2 Runtime 159, under Wine on Linux | Receive, list, read, send, refusals, pause recovery, sign-out and offline start work against the stand-in page |
 
-Not tested: Google sign-in, pairing, real messages, and long runs. Under Wine the window stayed blank and the browser process stopped after about 25 seconds, both with and without the window opened. The blank window also happened when it never left the screen, and the stop follows a call to a Windows feature that Wine only partly implements. I expect both to be Wine problems, but only a run on Windows will confirm it.
+The send fix has not been retried on a phone. Under Wine the window stayed blank and the browser process stopped after about 25 seconds. Those did not happen on the Windows PC, where sign-in and reading worked.
