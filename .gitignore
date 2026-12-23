@@ -19,8 +19,6 @@ src-tauri/gen/schemas/
 *.out
 /bin/
 /dist/
-sidecar-spike/dist/
-sidecar-spike/desksignal-sms
 vendor/
 
 # --- Node / frontend ---
@@ -47,13 +45,8 @@ build/
 *.key
 !**/testdata/**
 
-# --- DeskSignal runtime (sessions, cookies, pairing artifacts) ---
-**/data/session.enc
-**/data/session.key
-**/data/cookies.json
-**/data/pair-qr.png
+# --- DeskSignal runtime ---
 **/data/**
-!**/data/cookies.example.json
 !**/.gitkeep
 
 # --- OS / Windows ---

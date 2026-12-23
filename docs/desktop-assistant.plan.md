@@ -2,40 +2,41 @@
 name: DeskSignal desktop assistant
 overview: >-
   DeskSignal v0: Windows tray (OS-agnostic core), Gmail IMAP + BYO OAuth,
-  Google Calendar, Messages-web SMS via Go libgm sidecar (QR/emoji pairing;
-  no Android companion in v0), rules + TypeSafe Jev cloud default, OpenAI-compatible
-  chat default (Ollama optional). AGPL recommended due to libgm. Critical path
-  starts with SMS de-risking spike S0.
+  Google Calendar, SMS/RCS through the official Google Messages web client
+  in a WebView2 helper (no Android companion in v0), rules + TypeSafe Jev
+  cloud default, OpenAI-compatible chat default (Ollama optional). The SMS
+  gate passed on a real phone. Next is the desktop skeleton, then wiring
+  the helper into the app.
 todos:
   - id: s0-sms-spike
-    content: "S0 — SMS spike (gate): libgm QR + Gaia emoji pair, receive SMS, session restore on Anton’s phone; go/no-go (~3–5 days)"
-    status: in_progress
+    content: "S0 — SMS gate: official Google Messages web client in the WebView2 helper; sign-in, pair, list, read, send, and session restore on Anton’s phone"
+    status: completed
   - id: m1-skeleton
-    content: "M1 — Skeleton: Tauri Windows tray, SQLite, OS ports, settings, sidecar spawn + localhost auth token hello (~1–1.5 weeks)"
+    content: "M1 — Skeleton: Tauri Windows tray, SQLite, OS ports, settings, start the Messages helper and exchange a status request over stdin/stdout"
     status: pending
-  - id: m2-sms-sidecar
-    content: "M2 — SMS sidecar: Go+libgm productionize; IPC events; pair UI; receive→bus; re-pair; encrypted session (~2–3 weeks)"
+  - id: m2-sms-helper
+    content: "M2 — SMS in the app: sign-in window, receive into the event bus, list and read, send, sign out, show helper state in the tray"
     status: pending
   - id: m3-gmail
-    content: "M3 — Gmail: MailConnector + IMAP XOAUTH2, BYO OAuth wizard, rules, OTP (~2–3 weeks)"
+    content: "M3 — Gmail: MailConnector + IMAP XOAUTH2, BYO OAuth wizard, rules, OTP"
     status: pending
   - id: m4-google-calendar
-    content: "M4 — Google Calendar: CalendarProvider + Google impl, local reminders (~1–1.5 weeks)"
+    content: "M4 — Google Calendar: CalendarProvider + Google impl, local reminders"
     status: pending
   - id: m5-jev
-    content: "M5 — Jev: TypeSafe cloud default via Gateway evaluate; redaction; cache; thresholds; local classifier interface stub (~1.5–2 weeks)"
+    content: "M5 — Jev: TypeSafe cloud default via Gateway evaluate; redaction; cache; thresholds; local classifier interface stub"
     status: pending
   - id: m6-assistant
-    content: "M6 — Assistant: OpenAI-compatible default (base URL+key); Ollama option; tools (~1.5–2 weeks)"
+    content: "M6 — Assistant: OpenAI-compatible default (base URL+key); Ollama option; tools"
     status: pending
   - id: m7-polish
-    content: "M7 — Polish: GitHub release (app+sidecar), AGPL notices, pairing docs, ToS/account-risk warning (~1–2 weeks)"
+    content: "M7 — Polish: GitHub release (app + helper), license notices, sign-in docs, ToS/account-risk warning"
     status: pending
 ---
 
 # DeskSignal — implementation plan
 
-Canonical concept: [`../docs/concept-and-plan.md`](../docs/concept-and-plan.md).
+Canonical concept: [`concept-and-plan.md`](concept-and-plan.md). Helper details: [`../sms-web-helper/README.md`](../sms-web-helper/README.md).
 
 ## Decided
 
@@ -43,40 +44,44 @@ Canonical concept: [`../docs/concept-and-plan.md`](../docs/concept-and-plan.md).
 - **v0 OS:** Windows ship; OS-agnostic core
 - **Mail:** Gmail + `MailConnector`; BYO OAuth
 - **Calendar:** Google + `CalendarProvider`
-- **SMS:** Messages-web protocol (QR/emoji); **no companion APK in v0** (docs-only fallback)
+- **SMS:** official Google Messages web client, run by `sms-web-helper`. Sign in with the phone's Google account and confirm on the phone. **No companion APK in v0** (docs-only fallback)
+- **SMS send:** included in v0. A reply from the helper reached the phone
 - **Jev default:** TypeSafe cloud; local optional later via same interface
 - **Chat default:** OpenAI-compatible cloud (base URL + key); Ollama optional
-- **SMS impl:** Go sidecar + **libgm** → **AGPL for project (recommended)**
-- **Refs:** libgm primary; dh-messages-api historical only
+- **SMS impl:** separate helper process, JSON lines on stdin/stdout. No libgm, no local port
+- **S0:** passed on December 22, 2026. The libgm sidecar was removed
 
 ## Still open (defaults)
 
-1. **License packaging** — whole repo **AGPL-3.0**
-2. **Pairing UX** — **QR + emoji** both
-3. **SMS send** — **receive-only** in v0
-4. **Jev offline** — rules-only + queue
-5. **Default chat model id** — documented suggestion only; fully user-configurable
+1. **License** — the repo is AGPL-3.0 from the libgm plan. The helper does not use libgm. Keep AGPL or relicense
+2. **SMS soak** — day-long run, PC sleep, phone offline. Not reported yet
+3. **Jev offline** — rules-only + queue
+4. **Default chat model id** — documented suggestion only; fully user-configurable
 
 ## Stack / IPC
 
-- Tauri + Rust core spawns **Go sidecar**, passes data-dir + random loopback token
-- Sidecar listens on `127.0.0.1` only; JSON HTTP + event stream
-- Rust `SmsBridge` consumes events (`message_in`, `needs_reauth`, …)
-- Same trait reserved for future companion fallback
+- Tauri + Rust core starts `desksignal-messages.exe --stdio`
+- One JSON object per line on stdin/stdout. The helper exits when stdin closes
+- Rust `SmsBridge` consumes `state` and `message` events and calls `conversations.list`, `messages.list`, `send`, `show`, `sign_out`
+- A send that returns `unknown` is never retried automatically
+- The same `SmsBridge` trait stays available for a future companion fallback
+- The helper's Google session lives in `%LOCALAPPDATA%\DeskSignal\MessagesProfile`
 
 ## Resilience & risk (SMS)
 
-- Encrypted session persist; revoke → re-pair UI
-- Backoff reconnect; pin libgm version; hotfixable sidecar
-- ToS/account-risk warnings; receive-heavy; no aggressive automation
+- Helper states drive the tray: `signed_out`, `pairing`, `ready`, `phone_offline`, `paused`, `in_use_elsewhere`, `network_error`, `layout_changed`
+- A paused session is reloaded at most once every 10 minutes. If it stays paused, the user opens the helper window
+- Only one Google Messages web session can be active. Opening the site in another browser takes over; the helper reports `in_use_elsewhere`
+- Google can change the page. Selectors live in one script, and an unrecognized page reports `layout_changed`
+- ToS/account-risk warning. Sends stay user-initiated
 
 ## Milestone notes
 
 | ID | Depends on | Exit criteria |
 |----|------------|---------------|
-| s0-sms-spike | — | Pair (QR+emoji) + receive + restore works, or explicit no-go |
-| m1-skeleton | s0 go | Tray + DB + sidecar hello RPC |
-| m2-sms-sidecar | m1 | End-to-end Messages pair/receive in app |
+| s0-sms-spike | — | Done: sign-in, pair, list, read, send, and session restore on Anton’s phone |
+| m1-skeleton | s0 | Tray + DB + helper status over stdin/stdout |
+| m2-sms-helper | m1 | Sign in, receive, read, and send from the app |
 | m3-gmail | m1 | Live Gmail rules + OTP |
 | m4-google-calendar | m1 | Event create + reminder |
 | m5-jev | m2 or m3 | Cloud Jev labels rule-misses |
@@ -85,7 +90,7 @@ Canonical concept: [`../docs/concept-and-plan.md`](../docs/concept-and-plan.md).
 
 ## Critical path
 
-`s0 → m1 → m2 → (m3 ∥ m4) → m5 → m6 → m7`
+`s0 (done) → m1 → m2 → (m3 ∥ m4) → m5 → m6 → m7`
 
 ## Out of scope for v0
 
@@ -93,5 +98,5 @@ Canonical concept: [`../docs/concept-and-plan.md`](../docs/concept-and-plan.md).
 - Linux/macOS binaries
 - Outlook / CalDAV
 - Store listings
-- Depending on dh-messages-api
-- Shipping without AGPL compliance if libgm is linked
+- libgm or any reimplementation of Google's private Messages protocol
+- Attachments, reactions, and group management

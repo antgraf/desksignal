@@ -1,72 +1,29 @@
-# S0 — Messages-web SMS spike report
+# S0 — SMS gate
 
-**Owner:** worker `bc-43f698ce-6ec5-5779-9fba-7d06500846a0`  
-**Date:** 2026-12-14 (America/New_York)  
-**Code:** `/cursor/stores/bc-978526fb-ea17-498d-8816-0cce67d31a0d/internal/s0-sms-spike/`  
-**Binary:** `…/internal/s0-sms-spike/dist/desksignal-sms.exe` (windows/amd64)  
-**Runbook:** `…/internal/s0-sms-spike/README.md`
+**Updated:** December 22, 2026 (America/New_York)
 
 ## Verdict
 
-**Conditional go — awaiting Anton’s phone test.**  
-Headless work is green (build, vet, unit/IPC mocks, Google endpoint reachability, Windows cross-compile). **S0 is not passed** until QR + Gaia emoji pairing, live SMS receive, session restore, and revocation→`needs_reauth` are confirmed on Anton’s Android phone.
+**Passed.** DeskSignal SMS uses the official Google Messages web client, hosted by `sms-web-helper`. The libgm sidecar spike did not become the product path, and its source has been removed from this repository.
 
-## What was built
+## Phone test
 
-Go sidecar wrapping **libgm** with the planned localhost IPC:
-
-| Capability | Implementation |
-|------------|----------------|
-| QR pair | `POST /pair/qr` → `Client.StartLogin`; emits `qr` (+ `data/pair-qr.png`) |
-| Gaia emoji pair | `POST /pair/gaia` → `Client.DoGaiaPairing`; needs `data/cookies.json`; emits `emoji` |
-| Live receive | libgm `WrappedMessage` → SSE/NDJSON `message_in` |
-| Encrypted session | AES-256-GCM `session.enc` + `session.key` in data-dir |
-| Restore | `-auto-connect` loads session and `Connect`s |
-| Revocation | `RevokePairData` / `GaiaLoggedOut` / auth-like listen fatals → `needs_reauth` + wipe session |
-| Auth | random (or `-token`) Bearer / `X-DeskSignal-Token`; bind `127.0.0.1` only |
-
-Pinned dependency: **`go.mau.fi/mautrix-gmessages v0.2611.0`** (AGPL-3.0). Go toolchain **1.26** (required by that module).
-
-## Verified headlessly (this agent)
+On a Windows PC with the phone's Google account:
 
 | Check | Result |
-|-------|--------|
-| `go test ./...` | pass (session crypto, IPC fake event source, message extract, netcheck helpers) |
-| `go vet ./...` | pass |
-| Linux build | pass |
-| `GOOS=windows GOARCH=amd64` → `dist/desksignal-sms.exe` | pass (PE32+ x86-64) |
-| Localhost smoke (`/health`, `/status` with token) | pass |
-| Network reachability to Messages/Tachyon hosts | **all OK** from agent egress (`messages.google.com` 200; IM PA hosts reachable with 404 on bare GET — expected without auth) |
+|---|---|
+| Sign in and pair in the helper | Passed |
+| List conversations | Passed |
+| Read a conversation | Passed. The first build was slow because it waited for older history; the current build returns the newest messages promptly |
+| Send a reply | Passed on the second build. The first build's send did not leave the PC |
+| Pairing after the helper closed | Passed. The later browser session still worked |
 
-## Awaiting phone (Anton)
+Not reported yet: a day-long run, PC sleep, and the phone going offline.
 
-Exact remaining test — all required for S0 go:
+## What this replaces
 
-1. Run `dist/desksignal-sms.exe` per README on Windows.  
-2. **QR pair** with Google Messages on the phone → see `paired`.  
-3. Receive a real SMS → see `message_in` in `/events` promptly.  
-4. Restart the exe with the same `-data-dir` → restores without re-pair; SMS still flows.  
-5. **Gaia emoji pair** (cookies.json) → confirm emoji on phone → `paired`.  
-6. Unpair the device on the phone → see `needs_reauth`.
+The first spike spoke Google's private Messages protocol through libgm. QR pairing was already gone, and Gaia sign-in from that client returned HTTP 403. The helper instead runs the same web client a person uses, so pairing is the normal Google sign-in and phone confirmation.
 
-Checklist copy-paste lives in the README.
+## Next
 
-## Risks found
-
-1. **Protocol / ToS / account risk** — unofficial client; unchanged product risk.  
-2. **Gaia cookie friction** — emoji flow needs a browser cookie dump; more awkward than QR for friends. QR should be the default UX.  
-3. **libgm drift** — pin is `v0.2611.0`; Google can break pairing; sidecar must stay hotfixable.  
-4. **~14-day inactivity unpair** (upstream behavior) — must surface `needs_reauth`, not silent-loop.  
-5. **Windows SmartScreen** on unsigned `.exe` — expected for spike; M7 signing/docs later.  
-6. **AGPL** — spike (and likely whole DeskSignal) must stay AGPL if libgm stays linked.  
-7. **Store FS quirks** — agent store may not preserve Unix `+x` on the Linux binary; Windows `.exe` is what Anton needs.
-
-## Go / no-go recommendation
-
-| Decision | When |
-|----------|------|
-| **GO → M1** | Anton’s checklist is all green (QR **and** emoji, receive, restore, needs_reauth). |
-| **NO-GO / rethink SMS** | Pairing fails on current Messages, receive does not work, or session will not restore after a clean restart. Then stop and choose companion-fallback vs delay SMS — do not build M2 on hope. |
-| **Partial** | If only one of QR/emoji works, document which and decide whether v0 can ship single-path before M2. Still not a full S0 pass per plan. |
-
-**Current status:** headless **GO for engineering confidence**; product gate **BLOCKED on phone**. Do not mark S0 complete until Anton reports the checklist.
+Wire the helper into the desktop app (M1, then M2). Keep the day-long run as a follow-up check, not as a reason to reopen the SMS choice.

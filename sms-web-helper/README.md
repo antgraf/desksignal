@@ -1,4 +1,4 @@
-# DeskSignal Messages helper (POC)
+# DeskSignal Messages helper
 
 Reads and sends SMS/RCS from a Windows desktop app by running the official Google Messages web client in its own WebView2 window. The phone needs nothing beyond Google Messages.
 
@@ -6,7 +6,7 @@ Reads and sends SMS/RCS from a Windows desktop app by running the official Googl
 Your app  <- JSON lines over stdin/stdout ->  desksignal-messages.exe  ->  messages.google.com  ->  phone
 ```
 
-**Status:** sign-in, pairing, listing and reading worked on a Windows PC with a phone. The first build could not send; this build fixes that and still needs a phone retest. See [What has been tested](#what-has-been-tested).
+**Status:** on a Windows PC with a paired phone, sign-in, listing, reading and sending all worked, and reading is prompt. A day-long run has not been reported. See [What has been tested](#what-has-been-tested).
 
 ## Try it
 
@@ -121,9 +121,9 @@ Set `CHROME_PATH` if Playwright does not find Chrome. Run the helper with `--dev
 
 | Test | Result |
 |---|---|
-| Windows PC, signed-in phone, first build | Sign-in, pairing, listing and reading worked. Pairing survived closing the helper. A reply was not sent: the helper waited, then reported it unconfirmed. Reading a conversation was slow |
+| Windows PC, signed-in phone | Sign-in, pairing, listing, reading and sending worked. After the second build, reading was much faster and the reply was sent. Pairing survived closing the helper |
 | Page script against a stand-in page in Chrome | 15 tests pass. The stand-in ignores script-made clicks and Enter, as Google Messages does |
 | Client library and the helper's request handling | 20 tests pass |
 | The packaged programs with the real WebView2 Runtime 159, under Wine on Linux | Receive, list, read, send, refusals, pause recovery, sign-out and offline start work against the stand-in page |
 
-The send fix has not been retried on a phone. Under Wine the window stayed blank and the browser process stopped after about 25 seconds. Those did not happen on the Windows PC, where sign-in and reading worked.
+A day-long run has not been reported. Under Wine the window stayed blank and the browser process stopped after about 25 seconds. Those did not happen on the Windows PC.
