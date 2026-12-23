@@ -8,15 +8,30 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde_json::{json, Value};
 
-use super::protocol::{parse_line, status_from_result, status_request, tray_label, HelperStatus, Inbound};
+use super::protocol::{
+    parse_line, request_line, status_from_result, tray_label, Conversation, HelperError, HelperStatus,
+    Inbound, IncomingMessage, SendResult, SmsMessage,
+};
 use super::SmsBridge;
 use crate::error::{Error, Result};
 
-const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
+const PAGE_TIMEOUT: Duration = Duration::from_secs(130);
 const RESTART_DELAY: Duration = Duration::from_secs(2);
 const STOP_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone)]
+pub enum HelperEvent {
+    State(String),
+    Message(IncomingMessage),
+    Warning { code: String, host: String },
+    Fatal(String),
+    Stopped,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,12 +58,13 @@ impl HelperSnapshot {
     }
 }
 
+type Reply = std::result::Result<Value, HelperError>;
+
 /// Starts a Messages helper process and exchanges JSON lines on stdin/stdout.
-/// M1 uses this only for lifecycle and `status`. List, read, send, show, and sign-out stay in M2.
 pub struct HelperClient {
     child: Mutex<Child>,
     stdin: Mutex<Option<ChildStdin>>,
-    pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Result<HelperStatus>>>>>,
+    pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Reply>>>>,
     state: Arc<Mutex<String>>,
     version: Arc<Mutex<Option<String>>>,
     detail: Arc<Mutex<Option<String>>>,
@@ -59,6 +75,14 @@ pub struct HelperClient {
 
 impl HelperClient {
     pub fn spawn(program: &Path, args: &[&str]) -> Result<Self> {
+        Self::spawn_with_events(program, args, |_| {})
+    }
+
+    pub fn spawn_with_events(
+        program: &Path,
+        args: &[&str],
+        on_event: impl Fn(HelperEvent) + Send + 'static,
+    ) -> Result<Self> {
         let mut child = Command::new(program)
             .args(args)
             .stdin(Stdio::piped())
@@ -84,10 +108,9 @@ impl HelperClient {
         let reader = {
             let pending = Arc::clone(&pending);
             let state = Arc::clone(&state);
-            let version = Arc::clone(&version);
             let detail = Arc::clone(&detail);
             let alive = Arc::clone(&alive);
-            thread::spawn(move || read_loop(stdout, pending, state, version, detail, alive))
+            thread::spawn(move || read_loop(stdout, pending, state, detail, alive, on_event))
         };
 
         Ok(Self {
@@ -124,31 +147,83 @@ impl HelperClient {
     }
 
     pub fn status(&self) -> Result<HelperStatus> {
+        let result = self.call("status", json!({}), STATUS_TIMEOUT)?;
+        let status = status_from_result(&result)?;
+        *self.state.lock().expect("state lock") = status.state.clone();
+        *self.version.lock().expect("version lock") = status.version.clone();
+        Ok(status)
+    }
+
+    pub fn show(&self) -> Result<()> {
+        self.call("show", json!({}), STATUS_TIMEOUT).map(|_| ())
+    }
+
+    pub fn hide(&self) -> Result<()> {
+        self.call("hide", json!({}), STATUS_TIMEOUT).map(|_| ())
+    }
+
+    pub fn sign_out(&self) -> Result<()> {
+        self.call("sign_out", json!({}), STATUS_TIMEOUT).map(|_| ())
+    }
+
+    pub fn list_conversations(&self, limit: u32) -> Result<Vec<Conversation>> {
+        let result = self.call("conversations.list", json!({ "limit": limit }), PAGE_TIMEOUT)?;
+        read_list(result.get("conversations"))
+    }
+
+    pub fn list_messages(&self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+        let result = self.call(
+            "messages.list",
+            json!({ "conversationId": conversation_id, "limit": limit }),
+            PAGE_TIMEOUT,
+        )?;
+        read_list(result.get("messages"))
+    }
+
+    /// Sends once. A timeout or a helper exit after the request was written returns `unknown`.
+    /// The caller must not send that text again automatically.
+    pub fn send(&self, conversation_id: &str, text: &str) -> Result<SendResult> {
+        match self.call(
+            "send",
+            json!({ "conversationId": conversation_id, "text": text }),
+            PAGE_TIMEOUT,
+        ) {
+            Ok(result) => serde_json::from_value(result).map_err(Error::from),
+            Err(err) if send_may_have_left(&err) => Ok(SendResult::unknown(Some(conversation_id.to_string()))),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         if !self.is_alive() {
             return Err(Error::msg("The Messages helper is not running."));
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
         self.pending.lock().expect("pending lock").insert(id, tx);
-        let line = status_request(id);
+        let line = request_line(id, method, params);
         let write_result = {
             let mut stdin = self.stdin.lock().expect("stdin lock");
             match stdin.as_mut() {
                 Some(stdin) => writeln!(stdin, "{line}").and_then(|_| stdin.flush()),
-                None => Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "helper stdin is closed")),
+                None => Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "helper stdin is closed",
+                )),
             }
         };
         if let Err(err) = write_result {
             self.pending.lock().expect("pending lock").remove(&id);
-            return Err(Error::msg(format!("Could not ask the helper for status ({err}).")));
+            return Err(Error::msg(format!("Could not send {method} to the helper ({err}).")));
         }
-        match rx.recv_timeout(STATUS_TIMEOUT) {
-            Ok(result) => result,
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(error)) => Err(helper_error(error)),
             Err(RecvTimeoutError::Timeout) => {
                 self.pending.lock().expect("pending lock").remove(&id);
-                Err(Error::msg("The Messages helper did not answer status in time."))
+                Err(Error::msg(format!("helper_timeout:{method}")))
             }
-            Err(RecvTimeoutError::Disconnected) => Err(Error::msg("The Messages helper stopped before answering status.")),
+            Err(RecvTimeoutError::Disconnected) => Err(Error::msg("helper_stopped")),
         }
     }
 
@@ -203,19 +278,62 @@ impl SmsBridge for HelperClient {
         HelperClient::state(self)
     }
 
+    fn show(&mut self) -> Result<()> {
+        HelperClient::show(self)
+    }
+
+    fn hide(&mut self) -> Result<()> {
+        HelperClient::hide(self)
+    }
+
+    fn sign_out(&mut self) -> Result<()> {
+        HelperClient::sign_out(self)
+    }
+
+    fn list_conversations(&mut self, limit: u32) -> Result<Vec<Conversation>> {
+        HelperClient::list_conversations(self, limit)
+    }
+
+    fn list_messages(&mut self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+        HelperClient::list_messages(self, conversation_id, limit)
+    }
+
+    fn send(&mut self, conversation_id: &str, text: &str) -> Result<SendResult> {
+        HelperClient::send(self, conversation_id, text)
+    }
+
     fn stop(&mut self) -> Result<()> {
         self.shutdown();
         Ok(())
     }
 }
 
+fn send_may_have_left(err: &Error) -> bool {
+    let text = err.to_string();
+    text.starts_with("helper_stopped") || text.starts_with("helper_timeout:send")
+}
+
+fn helper_error(error: HelperError) -> Error {
+    match error.recipient {
+        Some(recipient) => Error::msg(format!("{}: {} ({recipient})", error.code, error.message)),
+        None => Error::msg(format!("{}: {}", error.code, error.message)),
+    }
+}
+
+fn read_list<T: DeserializeOwned>(value: Option<&Value>) -> Result<Vec<T>> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_value(value.clone()).map_err(Error::from)
+}
+
 fn read_loop(
     stdout: std::process::ChildStdout,
-    pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Result<HelperStatus>>>>>,
+    pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Reply>>>>,
     state: Arc<Mutex<String>>,
-    version: Arc<Mutex<Option<String>>>,
     detail: Arc<Mutex<Option<String>>>,
     alive: Arc<AtomicBool>,
+    on_event: impl Fn(HelperEvent),
 ) {
     let reader = BufReader::new(stdout);
     for line in reader.lines() {
@@ -226,30 +344,24 @@ fn read_loop(
         let Ok(inbound) = parse_line(&line) else { continue };
         match inbound {
             Inbound::State { state: next } => {
-                *state.lock().expect("state lock") = next;
+                *state.lock().expect("state lock") = next.clone();
+                on_event(HelperEvent::State(next));
             }
+            Inbound::Message(message) => on_event(HelperEvent::Message(message)),
+            Inbound::Warning { code, host } => on_event(HelperEvent::Warning { code, host }),
             Inbound::Fatal { code } => {
                 *state.lock().expect("state lock") = "fatal".into();
-                *detail.lock().expect("detail lock") = Some(code);
+                *detail.lock().expect("detail lock") = Some(code.clone());
+                on_event(HelperEvent::Fatal(code));
             }
-            Inbound::Reply {
-                id,
-                result,
-                error_code,
-            } => {
+            Inbound::Reply { id, result, error } => {
                 let waiter = pending.lock().expect("pending lock").remove(&id);
                 if let Some(waiter) = waiter {
-                    let reply = if let Some(code) = error_code {
-                        Err(Error::msg(format!("The helper refused status ({code}).")))
-                    } else if let Some(result) = result {
-                        status_from_result(&result)
+                    let reply = if let Some(error) = error {
+                        Err(error)
                     } else {
-                        Err(Error::msg("The helper status reply was empty."))
+                        Ok(result.unwrap_or(Value::Object(Default::default())))
                     };
-                    if let Ok(status) = &reply {
-                        *state.lock().expect("state lock") = status.state.clone();
-                        *version.lock().expect("version lock") = status.version.clone();
-                    }
                     let _ = waiter.send(reply);
                 }
             }
@@ -259,12 +371,18 @@ fn read_loop(
     alive.store(false, Ordering::SeqCst);
     let mut waiting = pending.lock().expect("pending lock");
     for (_, waiter) in waiting.drain() {
-        let _ = waiter.send(Err(Error::msg("The Messages helper stopped.")));
+        let _ = waiter.send(Err(HelperError {
+            code: "helper_stopped".into(),
+            message: "The Messages helper stopped.".into(),
+            recipient: None,
+        }));
     }
     let mut current = state.lock().expect("state lock");
     if *current != "fatal" {
         *current = "stopped".into();
     }
+    drop(current);
+    on_event(HelperEvent::Stopped);
 }
 
 /// Keeps one helper process running and starts it again if it exits.
@@ -280,14 +398,23 @@ impl HelperSupervisor {
         locate: impl Fn() -> Option<PathBuf> + Send + Sync + 'static,
         extra_args: Vec<String>,
     ) -> Self {
+        Self::start_with_events(locate, extra_args, |_| {})
+    }
+
+    pub fn start_with_events(
+        locate: impl Fn() -> Option<PathBuf> + Send + Sync + 'static,
+        extra_args: Vec<String>,
+        on_event: impl Fn(HelperEvent) + Send + Sync + 'static,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let snapshot = Arc::new(Mutex::new(HelperSnapshot::new("starting")));
         let client = Arc::new(Mutex::new(None));
+        let on_event = Arc::new(on_event);
         let thread = {
             let stop = Arc::clone(&stop);
             let snapshot = Arc::clone(&snapshot);
             let client = Arc::clone(&client);
-            thread::spawn(move || supervise(stop, snapshot, client, locate, extra_args))
+            thread::spawn(move || supervise(stop, snapshot, client, locate, extra_args, on_event))
         };
         Self {
             stop,
@@ -302,19 +429,46 @@ impl HelperSupervisor {
     }
 
     pub fn refresh_status(&self) -> Result<HelperSnapshot> {
-        let client = self.client.lock().expect("client lock").clone();
-        let Some(client) = client else {
-            return Ok(self.snapshot());
-        };
+        let client = self.client()?;
         let status = client.status()?;
-        let mut snap = self.snapshot();
-        snap.running = client.is_alive();
+        let mut snap = client.snapshot(self.snapshot().helper_path.as_deref().map(Path::new));
         snap.state = status.state;
         snap.version = status.version;
         snap.tray_label = tray_label(&snap.state);
-        snap.detail = None;
         *self.snapshot.lock().expect("snapshot lock") = snap.clone();
         Ok(snap)
+    }
+
+    pub fn show(&self) -> Result<()> {
+        self.client()?.show()
+    }
+
+    pub fn hide(&self) -> Result<()> {
+        self.client()?.hide()
+    }
+
+    pub fn sign_out(&self) -> Result<()> {
+        self.client()?.sign_out()
+    }
+
+    pub fn list_conversations(&self, limit: u32) -> Result<Vec<Conversation>> {
+        self.client()?.list_conversations(limit)
+    }
+
+    pub fn list_messages(&self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+        self.client()?.list_messages(conversation_id, limit)
+    }
+
+    pub fn send(&self, conversation_id: &str, text: &str) -> Result<SendResult> {
+        self.client()?.send(conversation_id, text)
+    }
+
+    fn client(&self) -> Result<Arc<HelperClient>> {
+        self.client
+            .lock()
+            .expect("client lock")
+            .clone()
+            .ok_or_else(|| Error::msg("The Messages helper is not running."))
     }
 
     pub fn shutdown(&self) {
@@ -340,6 +494,7 @@ fn supervise(
     client_slot: Arc<Mutex<Option<Arc<HelperClient>>>>,
     locate: impl Fn() -> Option<PathBuf>,
     extra_args: Vec<String>,
+    on_event: Arc<dyn Fn(HelperEvent) + Send + Sync>,
 ) {
     while !stop.load(Ordering::SeqCst) {
         let Some(path) = locate() else {
@@ -354,7 +509,8 @@ fn supervise(
         };
 
         let arg_refs: Vec<&str> = extra_args.iter().map(String::as_str).collect();
-        match HelperClient::spawn(&path, &arg_refs) {
+        let events = Arc::clone(&on_event);
+        match HelperClient::spawn_with_events(&path, &arg_refs, move |event| events(event)) {
             Err(err) => {
                 *snapshot.lock().expect("snapshot lock") = HelperSnapshot {
                     helper_path: Some(path.display().to_string()),

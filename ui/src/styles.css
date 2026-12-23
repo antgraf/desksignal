@@ -94,3 +94,35 @@ label.check {
 .error {
   color: #ffb4a8;
 }
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.choice {
+  width: 100%;
+  text-align: left;
+  background: #101820;
+  display: grid;
+  gap: 2px;
+}
+
+.choice.selected {
+  outline: 2px solid #1f8f72;
+}
+
+.incoming,
+.outgoing {
+  background: #101820;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

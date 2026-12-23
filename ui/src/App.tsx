@@ -16,11 +16,46 @@ type HelperSnapshot = {
   trayLabel: string;
 };
 
+type StoredEvent = {
+  id: number;
+  conversationId: string;
+  sender: string;
+  body: string;
+  source: string;
+  receivedAt: string;
+};
+
+type Conversation = {
+  conversationId: string;
+  name: string;
+  snippet: string;
+  unread: boolean;
+  muted: boolean;
+  time: string;
+};
+
+type SmsMessage = {
+  messageId: string;
+  outgoing: boolean;
+  text: string;
+  kind: string | null;
+  status: string | null;
+  time: string;
+};
+
+type SendResult = {
+  status: string;
+  messageId: string | null;
+  kind: string | null;
+  conversationId: string | null;
+};
+
 type Snapshot = {
   settings: Settings;
   helper: HelperSnapshot;
   launchAtLogin: boolean;
   dataDir: string;
+  events: StoredEvent[];
 };
 
 const STATE_TEXT: Record<string, string> = {
@@ -44,13 +79,20 @@ export function App() {
   const [draft, setDraft] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [messages, setMessages] = useState<SmsMessage[]>([]);
+  const [reply, setReply] = useState("");
+  const [sendNote, setSendNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const ready = snapshot?.helper.state === "ready";
 
   async function load() {
     try {
       const next = await invoke<Snapshot>("get_snapshot");
       setSnapshot(next);
       setDraft((current) => current ?? next.settings);
-      setError(null);
     } catch (err) {
       setError(String(err));
     }
@@ -62,37 +104,97 @@ export function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  async function refresh() {
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
     try {
-      const helper = await invoke<HelperSnapshot>("refresh_status");
-      setSnapshot((current) => (current ? { ...current, helper } : current));
+      await action();
       setError(null);
     } catch (err) {
       setError(String(err));
+    } finally {
+      setBusy(false);
     }
+  }
+
+  async function refresh() {
+    await run(async () => {
+      const helper = await invoke<HelperSnapshot>("refresh_status");
+      setSnapshot((current) => (current ? { ...current, helper } : current));
+    });
+  }
+
+  async function openMessages() {
+    await run(async () => {
+      await invoke("show_messages");
+    });
+  }
+
+  async function hideMessages() {
+    await run(async () => {
+      await invoke("hide_messages");
+    });
+  }
+
+  async function signOut() {
+    await run(async () => {
+      await invoke("sign_out_messages");
+      setConversations([]);
+      setMessages([]);
+      setSelected(null);
+      await load();
+    });
+  }
+
+  async function loadConversations() {
+    await run(async () => {
+      const next = await invoke<Conversation[]>("list_conversations");
+      setConversations(next);
+    });
+  }
+
+  async function openConversation(conversationId: string) {
+    setSelected(conversationId);
+    setSendNote(null);
+    await run(async () => {
+      const next = await invoke<SmsMessage[]>("list_messages", { conversationId });
+      setMessages(next);
+    });
+  }
+
+  async function send() {
+    if (!selected || !reply.trim()) return;
+    const text = reply;
+    await run(async () => {
+      const result = await invoke<SendResult>("send_reply", {
+        conversationId: selected,
+        text,
+      });
+      if (result.status === "unknown") {
+        setSendNote("Not confirmed. It may have been sent. Check the conversation before sending again.");
+      } else {
+        setSendNote(`Send status: ${result.status}.`);
+        setReply("");
+        const next = await invoke<SmsMessage[]>("list_messages", { conversationId: selected });
+        setMessages(next);
+      }
+    });
   }
 
   async function save() {
     if (!draft) return;
-    try {
+    await run(async () => {
       const settings = await invoke<Settings>("save_app_settings", { settings: draft });
       setDraft(settings);
       setSaved(true);
-      setError(null);
       window.setTimeout(() => setSaved(false), 1500);
       await load();
-    } catch (err) {
-      setError(String(err));
-    }
+    });
   }
 
   async function notify() {
-    try {
+    await run(async () => {
       await invoke("test_notification");
-      setError(null);
-    } catch (err) {
-      setError(String(err));
-    }
+    });
   }
 
   const helper = snapshot?.helper;
@@ -102,7 +204,10 @@ export function App() {
     <main>
       <header>
         <h1>DeskSignal</h1>
-        <p className="muted">Tray skeleton. SMS sign-in, reading, and sending come in the next milestone.</p>
+        <p className="muted">
+          Sign in to Google Messages, read a conversation, and send a reply. This uses the official web client.
+          Google offers no API for that.
+        </p>
       </header>
 
       <section className="card">
@@ -113,10 +218,89 @@ export function App() {
         <p className="muted">Helper: {helper?.helperPath ?? "not found"}</p>
         {helper?.detail ? <p className="muted">{helper.detail}</p> : null}
         <div className="row">
-          <button type="button" onClick={() => void refresh()}>
+          <button type="button" disabled={busy} onClick={() => void openMessages()}>
+            Open Google Messages
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void hideMessages()}>
+            Hide window
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void signOut()}>
+            Sign out
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>
             Refresh status
           </button>
         </div>
+      </section>
+
+      <section className="card">
+        <h2>Conversations</h2>
+        <p className="muted">Opening a conversation can mark it as read on the phone.</p>
+        <div className="row">
+          <button type="button" disabled={busy || !ready} onClick={() => void loadConversations()}>
+            List conversations
+          </button>
+        </div>
+        <ul className="list">
+          {conversations.map((conversation) => (
+            <li key={conversation.conversationId}>
+              <button
+                type="button"
+                className={selected === conversation.conversationId ? "choice selected" : "choice"}
+                disabled={busy}
+                onClick={() => void openConversation(conversation.conversationId)}
+              >
+                <strong>{conversation.name}</strong>
+                <span>{conversation.snippet}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="card">
+        <h2>Conversation</h2>
+        {messages.length === 0 ? <p className="muted">Choose a conversation to read it.</p> : null}
+        <ul className="list">
+          {messages.map((message) => (
+            <li key={message.messageId} className={message.outgoing ? "outgoing" : "incoming"}>
+              <span className="muted">{message.outgoing ? "You" : "Them"} · {message.time}</span>
+              <div>{message.text}</div>
+            </li>
+          ))}
+        </ul>
+        <label>
+          Reply
+          <input
+            type="text"
+            value={reply}
+            disabled={!selected || busy}
+            onChange={(event) => setReply(event.target.value)}
+          />
+        </label>
+        <div className="row">
+          <button type="button" disabled={!selected || !reply.trim() || busy || !ready} onClick={() => void send()}>
+            Send reply
+          </button>
+        </div>
+        {sendNote ? <p className={sendNote.startsWith("Not confirmed") ? "error" : "muted"}>{sendNote}</p> : null}
+      </section>
+
+      <section className="card">
+        <h2>Incoming</h2>
+        {snapshot?.events.length ? (
+          <ul className="list">
+            {snapshot.events.map((event) => (
+              <li key={event.id}>
+                <strong>{event.sender}</strong>
+                <div>{event.body}</div>
+                <span className="muted">{event.receivedAt}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">No incoming messages stored yet.</p>
+        )}
       </section>
 
       <section className="card">
@@ -156,10 +340,10 @@ export function App() {
         </label>
         <p className="muted">Saved in {snapshot?.dataDir || "the DeskSignal data folder"}.</p>
         <div className="row">
-          <button type="button" onClick={() => void save()}>
+          <button type="button" disabled={busy} onClick={() => void save()}>
             Save settings
           </button>
-          <button type="button" className="secondary" onClick={() => void notify()}>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void notify()}>
             Test notification
           </button>
         </div>

@@ -1,7 +1,8 @@
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use desksignal_core::{HelperClient, HelperSupervisor};
+use desksignal_core::{record_sms_event, HelperClient, HelperEvent, HelperSupervisor};
 
 fn fake_helper() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_fake_messages_helper"))
@@ -62,4 +63,63 @@ fn supervisor_reports_missing_helper_then_status() {
     let refreshed = supervisor.refresh_status().unwrap();
     assert_eq!(refreshed.state, "signed_out");
     supervisor.shutdown();
+}
+
+#[test]
+fn lists_reads_and_sends_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("sends.log");
+    let log_arg = log.to_string_lossy().into_owned();
+    let client = HelperClient::spawn(
+        &fake_helper(),
+        &["--stdio", "--state", "ready", "--send-log", &log_arg],
+    )
+    .unwrap();
+
+    let conversations = client.list_conversations(10).unwrap();
+    assert_eq!(conversations[0].name, "Alex");
+    let messages = client.list_messages("42", 10).unwrap();
+    assert_eq!(messages[0].text, "hello from the phone");
+
+    let sent = client.send("42", "On my way").unwrap();
+    assert_eq!(sent.status, "sent");
+
+    let unknown = client.send("42", "unknown").unwrap();
+    assert!(unknown.is_unknown());
+    // The client returns unknown and does not send the same text again.
+    let sends = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(sends.lines().collect::<Vec<_>>(), ["On my way", "unknown"]);
+
+    let refused = client.send("42", "refuse").unwrap_err().to_string();
+    assert!(refused.contains("not_sent"));
+    client.shutdown();
+}
+
+#[test]
+fn stores_an_incoming_message_event() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let client = HelperClient::spawn_with_events(
+        &fake_helper(),
+        &["--stdio", "--state", "ready", "--emit-message"],
+        move |event| {
+            if let HelperEvent::Message(message) = event {
+                sink.lock().unwrap().push(message);
+            }
+        },
+    )
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while seen.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let message = seen.lock().unwrap()[0].clone();
+    assert_eq!(message.from, "Alex");
+    assert_eq!(message.text, "hello from the phone");
+
+    let dir = tempfile::tempdir().unwrap();
+    let conn = desksignal_core::open_database(&dir.path().join("desksignal.db")).unwrap();
+    assert!(record_sms_event(&conn, &message).unwrap());
+    client.shutdown();
 }
