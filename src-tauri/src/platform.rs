@@ -1,0 +1,108 @@
+//! OS adapters for the core ports. Tray, autostart, and notifications go through Tauri,
+//! which already covers Windows and the Linux build used for checks. Secrets use the OS keyring.
+
+use desksignal_core::{Autostart, Error, Notifier, Result, SecretStore, Tray};
+use tauri::AppHandle;
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_notification::NotificationExt;
+
+const KEYRING_SERVICE: &str = "DeskSignal";
+
+pub struct TauriTray {
+    app: AppHandle,
+}
+
+impl TauriTray {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl Tray for TauriTray {
+    fn set_status(&self, status: &str) -> Result<()> {
+        let Some(tray) = self.app.tray_by_id("main") else {
+            return Err(Error::msg("The tray icon is not available."));
+        };
+        tray.set_tooltip(Some(status))
+            .map_err(|err| Error::msg(format!("Could not update the tray ({err}).")))?;
+        Ok(())
+    }
+}
+
+pub struct TauriAutostart {
+    app: AppHandle,
+}
+
+impl TauriAutostart {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl Autostart for TauriAutostart {
+    fn is_enabled(&self) -> Result<bool> {
+        self.app
+            .autolaunch()
+            .is_enabled()
+            .map_err(|err| Error::msg(format!("Could not read launch-at-login ({err}).")))
+    }
+
+    fn set_enabled(&self, enabled: bool) -> Result<()> {
+        let launcher = self.app.autolaunch();
+        let result = if enabled { launcher.enable() } else { launcher.disable() };
+        result.map_err(|err| Error::msg(format!("Could not change launch-at-login ({err}).")))
+    }
+}
+
+pub struct TauriNotifier {
+    app: AppHandle,
+}
+
+impl TauriNotifier {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl Notifier for TauriNotifier {
+    fn notify(&self, title: &str, body: &str) -> Result<()> {
+        self.app
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+            .map_err(|err| Error::msg(format!("Could not show a notification ({err}).")))
+    }
+}
+
+pub struct KeyringSecrets;
+
+impl SecretStore for KeyringSecrets {
+    fn get(&self, name: &str) -> Result<Option<String>> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, name)
+            .map_err(|err| Error::msg(format!("Could not open the secret store ({err}).")))?;
+        match entry.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(err) => Err(Error::msg(format!("Could not read a secret ({err})."))),
+        }
+    }
+
+    fn set(&self, name: &str, value: &str) -> Result<()> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, name)
+            .map_err(|err| Error::msg(format!("Could not open the secret store ({err}).")))?;
+        entry
+            .set_password(value)
+            .map_err(|err| Error::msg(format!("Could not save a secret ({err}).")))
+    }
+
+    fn delete(&self, name: &str) -> Result<()> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, name)
+            .map_err(|err| Error::msg(format!("Could not open the secret store ({err}).")))?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(Error::msg(format!("Could not delete a secret ({err})."))),
+        }
+    }
+}
