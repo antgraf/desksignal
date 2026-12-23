@@ -15,6 +15,7 @@ See:
 - [`docs/concept-and-plan.md`](docs/concept-and-plan.md) — product concept and phased plan
 - [`docs/desktop-assistant.plan.md`](docs/desktop-assistant.plan.md) — implementation plan
 - [`docs/s0-sms-spike-report.md`](docs/s0-sms-spike-report.md) — S0 spike report
+- [`sms-web-helper/`](sms-web-helper/) — POC: SMS/RCS through the official Google Messages web client (WebView2, no libgm)
 - [`sidecar-spike/`](sidecar-spike/) — Go Messages-web SMS spike source
 
 ## License

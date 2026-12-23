@@ -2,7 +2,7 @@ using System.Text;
 using DeskSignal.Messages;
 
 Console.OutputEncoding = Encoding.UTF8;
-if (OperatingSystem.IsWindows()) Console.InputEncoding = Encoding.Unicode;
+if (OperatingSystem.IsWindows()) Console.InputEncoding = Console.IsInputRedirected ? new UTF8Encoding(false) : Encoding.Unicode;
 
 var helperPath = args.FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "desksignal-messages.exe");
 if (!File.Exists(helperPath))

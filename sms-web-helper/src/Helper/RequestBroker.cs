@@ -54,7 +54,16 @@ internal sealed class RequestBroker(Action<JsonObject> reply, Action<JsonObject>
         if (_active is not null || !_waiting.TryDequeue(out var next)) return;
         _active = next;
         _activeSince = time.GetTimestamp();
-        toPage(new JsonObject { ["id"] = next.PageId, ["method"] = next.Method, ["params"] = next.Params.DeepClone() });
+        try
+        {
+            toPage(new JsonObject { ["id"] = next.PageId, ["method"] = next.Method, ["params"] = next.Params.DeepClone() });
+        }
+        catch (Exception)
+        {
+            // The browser is failing. It may still have taken the request, so the usual rule for sends applies.
+            AbandonActive("The browser did not accept the request.");
+            StartNext();
+        }
     }
 
     private void AbandonActive(string reason)

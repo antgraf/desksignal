@@ -325,7 +325,8 @@
     const deadline = Date.now() + 30_000;
     let shownAt = 0;
     while (Date.now() < deadline) {
-      const element = sentElement();
+      let element = null;
+      try { element = sentElement(); } catch { /* the page is mid-update */ }
       if (element) {
         shownAt ||= Date.now();
         const { messageId, kind, status } = readMessage(element);

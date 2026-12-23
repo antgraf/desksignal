@@ -53,6 +53,16 @@ public class HelperTests
         Assert.Equal("unknown", (string?)Assert.Single(_replies)["result"]!["status"]);
     }
 
+    [Fact]
+    public void Requests_the_browser_does_not_accept_get_one_reply_each()
+    {
+        var broker = new RequestBroker(_replies.Add, _ => throw new InvalidOperationException(), _time);
+        broker.Submit(1, "send", []);
+        broker.Submit(2, "messages.list", []);
+        broker.Interrupt();
+        Assert.Equal(["unknown", "interrupted"], _replies.Select(r => (string?)(r["result"]?["status"] ?? r["error"]?["code"])));
+    }
+
     [Theory]
     [InlineData("https://messages.google.com/web/conversations", true)]
     [InlineData("https://accounts.google.com/signin", true)]
