@@ -1,0 +1,47 @@
+using DeskSignal.Messages;
+using Xunit;
+
+public class ClientTests
+{
+    private static MessagesHelper Create() =>
+        new(Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "FakeHelper.exe" : "FakeHelper"));
+
+    [Fact]
+    public async Task Reads_sends_and_receives()
+    {
+        await using var helper = Create();
+        var ready = new TaskCompletionSource();
+        var incoming = new TaskCompletionSource<IncomingMessage>();
+        helper.StateChanged += s => { if (s == "ready") ready.TrySetResult(); throw new InvalidOperationException("faulty handler"); };
+        helper.MessageReceived += m => incoming.TrySetResult(m);
+        helper.Start();
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("Zoë", Assert.Single(await helper.ListConversationsAsync()).Name);
+        Assert.Equal("a\nb", Assert.Single(await helper.ListMessagesAsync("42")).Text);
+        Assert.Equal("sent", (await helper.SendAsync("42", "línea 1\nlínea 2 👍")).Status);
+        Assert.Equal("línea 1\nlínea 2 👍", (await incoming.Task.WaitAsync(TimeSpan.FromSeconds(10))).Text);
+    }
+
+    [Fact]
+    public async Task A_refused_send_throws_with_the_recipient()
+    {
+        await using var helper = Create();
+        helper.Start();
+        var error = await Assert.ThrowsAsync<MessagesException>(() => helper.SendToNumberAsync("+12125550100", "refuse"));
+        Assert.Equal(("recipient_unverified", "Mom"), (error.Code, error.Recipient));
+    }
+
+    [Fact]
+    public async Task A_send_interrupted_by_a_crash_is_unknown_and_later_calls_fail()
+    {
+        await using var helper = Create();
+        var stopped = new TaskCompletionSource();
+        helper.Stopped += _ => stopped.TrySetResult();
+        helper.Start();
+        Assert.Equal("unknown", (await helper.SendAsync("42", "crash")).Status);
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("stopped", helper.State);
+        Assert.Equal("helper_stopped", (await Assert.ThrowsAsync<MessagesException>(() => helper.SendAsync("42", "again"))).Code);
+    }
+}

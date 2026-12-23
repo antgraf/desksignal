@@ -1,0 +1,33 @@
+// Speaks the helper's protocol with canned answers, so the client can be tested without Windows.
+using System.Text.Json.Nodes;
+
+Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+Console.WriteLine("""{"event":"state","state":"ready"}""");
+while (Console.ReadLine() is { } line)
+{
+    var request = JsonNode.Parse(line)!;
+    var id = request["id"]!.ToJsonString();
+    var text = (string?)request["params"]?["text"];
+    switch ((string)request["method"]!)
+    {
+        case "conversations.list":
+            Console.WriteLine($$$"""{"id":{{{id}}},"result":{"conversations":[{"conversationId":"42","name":"Zoë","snippet":"hi","unread":true,"muted":false,"time":"9:41 PM"}]}}""");
+            break;
+        case "messages.list":
+            Console.WriteLine($$$"""{"id":{{{id}}},"result":{"conversationId":"42","messages":[{"messageId":"m1","outgoing":false,"text":"a\nb","kind":"rcs","status":null,"time":"9:41 PM"}]}}""");
+            break;
+        case "send" when text == "crash":
+            return 3;
+        case "send" when text == "refuse":
+            Console.WriteLine($$$"""{"id":{{{id}}},"error":{"code":"recipient_unverified","message":"No.","recipient":"Mom"}}""");
+            break;
+        case "send":
+            Console.WriteLine(new JsonObject { ["event"] = "message", ["conversationId"] = "42", ["from"] = "Zoë", ["text"] = text, ["source"] = "notification", ["receivedAt"] = "2026-12-22T22:24:00Z" }.ToJsonString());
+            Console.WriteLine($$$"""{"id":{{{id}}},"result":{"status":"sent","messageId":"m2","kind":"sms","conversationId":"42"}}""");
+            break;
+        default:
+            Console.WriteLine($$$"""{"id":{{{id}}},"result":{}}""");
+            break;
+    }
+}
+return 0;
