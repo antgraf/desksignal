@@ -1,0 +1,21 @@
+[package]
+name = "desksignal-core"
+description = "OS-agnostic DeskSignal core: SQLite, settings, ports, and the Messages helper client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dirs = "6"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "fake_messages_helper"
+path = "src/bin/fake_messages_helper.rs"

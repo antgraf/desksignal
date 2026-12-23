@@ -13,7 +13,7 @@ todos:
     status: completed
   - id: m1-skeleton
     content: "M1 — Skeleton: Tauri Windows tray, SQLite, OS ports, settings, start the Messages helper and exchange a status request over stdin/stdout"
-    status: pending
+    status: in_progress
   - id: m2-sms-helper
     content: "M2 — SMS in the app: sign-in window, receive into the event bus, list and read, send, sign out, show helper state in the tray"
     status: pending

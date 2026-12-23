@@ -1,0 +1,113 @@
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub launch_at_login: bool,
+    pub notifications_enabled: bool,
+    /// Optional override. Empty means "look beside the app".
+    pub helper_path: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            launch_at_login: false,
+            notifications_enabled: true,
+            helper_path: String::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn normalized(mut self) -> Result<Self> {
+        self.helper_path = self.helper_path.trim().to_string();
+        if self.helper_path.contains('\0') {
+            return Err(Error::msg("The helper path is not valid."));
+        }
+        Ok(self)
+    }
+
+    pub fn helper_override(&self) -> Option<&str> {
+        let trimmed = self.helper_path.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    }
+}
+
+pub fn load_settings(conn: &Connection) -> Result<Settings> {
+    let mut settings = Settings::default();
+    settings.launch_at_login = read_bool(conn, "launch_at_login")?.unwrap_or(settings.launch_at_login);
+    settings.notifications_enabled =
+        read_bool(conn, "notifications_enabled")?.unwrap_or(settings.notifications_enabled);
+    settings.helper_path = read_text(conn, "helper_path")?.unwrap_or_default();
+    settings.normalized()
+}
+
+pub fn save_settings(conn: &Connection, settings: &Settings) -> Result<Settings> {
+    let settings = settings.clone().normalized()?;
+    write_text(conn, "launch_at_login", if settings.launch_at_login { "true" } else { "false" })?;
+    write_text(
+        conn,
+        "notifications_enabled",
+        if settings.notifications_enabled { "true" } else { "false" },
+    )?;
+    write_text(conn, "helper_path", &settings.helper_path)?;
+    Ok(settings)
+}
+
+fn read_text(conn: &Connection, key: &str) -> Result<Option<String>> {
+    let value = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0))
+        .optional()?;
+    Ok(value)
+}
+
+fn read_bool(conn: &Connection, key: &str) -> Result<Option<bool>> {
+    Ok(match read_text(conn, key)?.as_deref() {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(other) => return Err(Error::msg(format!("Setting {key} has an unexpected value: {other}"))),
+        None => None,
+    })
+}
+
+fn write_text(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [key, value],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_database;
+
+    #[test]
+    fn defaults_then_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open_database(&dir.path().join("desksignal.db")).unwrap();
+        assert_eq!(load_settings(&conn).unwrap(), Settings::default());
+
+        let saved = save_settings(
+            &conn,
+            &Settings {
+                launch_at_login: true,
+                notifications_enabled: false,
+                helper_path: "  C:\\Tools\\desksignal-messages.exe  ".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.helper_path, "C:\\Tools\\desksignal-messages.exe");
+        assert_eq!(load_settings(&conn).unwrap(), saved);
+    }
+}

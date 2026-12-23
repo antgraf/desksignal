@@ -1,0 +1,9 @@
+[workspace]
+members = ["crates/desksignal-core", "src-tauri"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.1.0"
+repository = "https://github.com/antgraf/desksignal"
