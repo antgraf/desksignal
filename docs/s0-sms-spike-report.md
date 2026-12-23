@@ -18,7 +18,7 @@ On a Windows PC with the phone's Google account:
 | Send a reply | Passed on the second build. The first build's send did not leave the PC |
 | Pairing after the helper closed | Passed. The later browser session still worked |
 
-Not reported yet: a day-long run, PC sleep, and the phone going offline.
+Postponed until the first prototype is ready: a day-long run, PC sleep, and the phone going offline.
 
 ## What this replaces
 
@@ -26,4 +26,4 @@ The first spike spoke Google's private Messages protocol through libgm. QR pairi
 
 ## Next
 
-Wire the helper into the desktop app (M1, then M2). Keep the day-long run as a follow-up check, not as a reason to reopen the SMS choice.
+Wire the helper into the desktop app (M1, then M2). Run the day-long check after the first prototype is ready.
