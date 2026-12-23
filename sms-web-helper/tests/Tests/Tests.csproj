@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <ProjectReference Include="../../src/Client/Client.csproj" />
+    <ProjectReference Include="../FakeHelper/FakeHelper.csproj" />
+    <!-- The helper itself targets Windows; these parts of it do not depend on it. -->
+    <Compile Include="../../src/Helper/NavigationPolicy.cs;../../src/Helper/RequestBroker.cs;../../src/Helper/StdioChannel.cs" LinkBase="Helper" />
+  </ItemGroup>
+</Project>

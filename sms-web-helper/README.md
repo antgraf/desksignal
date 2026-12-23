@@ -1,0 +1,129 @@
+# DeskSignal Messages helper (POC)
+
+Reads and sends SMS/RCS from a Windows desktop app by running the official Google Messages web client in its own WebView2 window. The phone needs nothing beyond Google Messages.
+
+```
+Your app  <- JSON lines over stdin/stdout ->  desksignal-messages.exe  ->  messages.google.com  ->  phone
+```
+
+**Status:** sign-in, pairing, listing and reading worked on a Windows PC with a phone. The first build could not send; this build fixes that and still needs a phone retest. See [What has been tested](#what-has-been-tested).
+
+## Try it
+
+You need Windows 10 or 11 (64-bit) and an Android phone that uses Google Messages. Windows 11 already includes the WebView2 Runtime; on Windows 10 the helper tells you if it is missing.
+
+Unzip `desksignal-messages-win-x64.zip` into a normal folder. The programs are not code-signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
+
+### 1. Sign in
+
+1. Close messages.google.com in your other browsers. Only one can be active at a time.
+2. Run `desksignal-messages.exe`. Sign in with the phone's Google account and confirm the pairing on the phone.
+3. **Pass:** your conversations appear and the title says "ready". Close the window, run it again, and it should reach "ready" without a new sign-in.
+
+If Google says the browser may not be secure, stop here and note the exact text. That is the main thing this POC has to find out.
+
+### 2. Receive
+
+1. Close the helper window, then run `desksignal-messages-sample.exe`. It starts the helper in the background.
+2. Wait for `State: ready`. Have someone send you SMS and RCS messages, including a long one, two in quick succession, and one in a group.
+3. **Pass:** each appears once within about 5 seconds, with the right sender and full text.
+
+### 3. Send
+
+```
+list
+read 1
+send 1 Testing from my PC
+sendto +12125550100 Hello
+```
+
+`list` numbers your conversations, and `read` and `send` use those numbers. `read` and `send` open the conversation, which can mark it as read on the phone.
+
+**Pass:** the phone shows each message exactly once. If the sample says "Not confirmed", check the phone before sending again.
+
+### 4. Leave it running
+
+Keep the sample open for a day, including a PC sleep and some time with the phone offline. `desksignal-soak.log`, next to the program, records states and message counts. It holds no names or message text, so it is safe to share.
+
+### Afterwards
+
+`signout` clears the helper's Google sign-in from this PC. To end the session on Google's side too, remove it from the device list in Google Messages on the phone and in your Google Account's security page. The browser profile is in `%LOCALAPPDATA%\DeskSignal\MessagesProfile`; treat it like a signed-in browser.
+
+## Use it from your app
+
+**.NET:** reference `src/Client`.
+
+```csharp
+await using var helper = new MessagesHelper("desksignal-messages.exe");
+helper.MessageReceived += m => Console.WriteLine($"{m.From}: {m.Text}");
+helper.StateChanged += async s => { if (s == "signed_out") await helper.ShowAsync(); };
+helper.Start();
+```
+
+**Anything else:** start `desksignal-messages.exe --stdio` and exchange one UTF-8 JSON object per line. The helper exits when its stdin closes.
+
+```json
+{"id":7,"method":"send","params":{"conversationId":"42","text":"Thanks!"}}
+{"id":7,"result":{"status":"sent","messageId":"...","kind":"rcs","conversationId":"42"}}
+{"event":"message","conversationId":"42","from":"Alex","text":"Your code is 123456","source":"notification","receivedAt":"2026-12-22T22:24:00.000Z"}
+```
+
+| Method | Params | Result |
+|---|---|---|
+| `status` | | `state`, `version` |
+| `show`, `hide` | | Opens or hides the Google Messages window |
+| `conversations.list` | `limit` | `conversations` that the page has loaded |
+| `messages.list` | `conversationId`, `limit` | the newest `messages` the page has loaded, oldest first. It returns as soon as those are on screen |
+| `send` | `conversationId` or `to`, `text`, `allowContactMatch` | `status`, `messageId`, `kind`, `conversationId` |
+| `sign_out` | | Clears the helper's browser profile |
+
+**Events**
+
+- `state`: `loading`, `signed_out`, `pairing`, `ready`, `phone_offline`, `paused`, `in_use_elsewhere`, `network_error` or `layout_changed`. Reading and sending work only in `ready`.
+- `message`: a new incoming message.
+- `warning`: `navigation_blocked` or `sign_in_rejected`.
+- `fatal`: `webview2_missing`, `already_running`, `browser_failed` or `browser_exited`. The helper then exits; start it again if you want to continue.
+
+**Send status**
+
+- `sent`, `delivered`, `read` or `failed`, as Google Messages shows it.
+- `accepted`: it is in the conversation, but no delivery status is shown.
+- `unknown`: it may have been sent. **Never resend automatically**, because the person could get it twice.
+
+An `error` reply to `send` means nothing was sent. Codes: `invalid`, `not_ready`, `not_found`, `not_sent`, `read_only`, `draft_present`, `recipient_unverified`, `interrupted`, `layout_changed`, `internal`.
+
+`recipient_unverified` happens with `to` when the conversation that opens shows a contact name instead of the number. Show the returned `recipient` to the user, then repeat with `allowContactMatch: true`.
+
+## Limits
+
+- Text only: no attachments, reactions or group management.
+- It depends on Google's page. Every selector is at the top of `page/bridge.js`, and `layout_changed` is reported when the page is not recognized. That can also appear briefly on an unfamiliar sign-in step.
+- It is unofficial automation. Google could block it or act against the account.
+- Google Messages must have message previews on, otherwise the text is only "New message".
+- Messages without a notification, such as muted conversations, are picked up from the conversation list (`source: "list"`). Their text can be shortened, and several arriving together may be reported as one.
+- A paused session is reloaded once every 10 minutes at most. If it stays `paused`, someone has to open the window.
+- Accounts that sign in through a company's own login page are not supported.
+- Dialogs are recognized by their English text, so the helper runs the page in English.
+
+## Build and test
+
+Needs the .NET 10 SDK, Node 22 and Chrome. Everything builds on Windows or Linux; the helper runs only on Windows.
+
+```bash
+dotnet test
+(cd page && npm ci && npm test)
+./publish.sh      # dist/desksignal-messages-win-x64.zip
+```
+
+Set `CHROME_PATH` if Playwright does not find Chrome. Run the helper with `--devtools` to inspect the page.
+
+## What has been tested
+
+| Test | Result |
+|---|---|
+| Windows PC, signed-in phone, first build | Sign-in, pairing, listing and reading worked. Pairing survived closing the helper. A reply was not sent: the helper waited, then reported it unconfirmed. Reading a conversation was slow |
+| Page script against a stand-in page in Chrome | 15 tests pass. The stand-in ignores script-made clicks and Enter, as Google Messages does |
+| Client library and the helper's request handling | 20 tests pass |
+| The packaged programs with the real WebView2 Runtime 159, under Wine on Linux | Receive, list, read, send, refusals, pause recovery, sign-out and offline start work against the stand-in page |
+
+The send fix has not been retried on a phone. Under Wine the window stayed blank and the browser process stopped after about 25 seconds. Those did not happen on the Windows PC, where sign-in and reading worked.
