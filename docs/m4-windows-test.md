@@ -1,0 +1,43 @@
+# DeskSignal M4 — Windows test
+
+This build creates Google Calendar events and local reminders. SMS from the previous build is still there. Gmail is not part of this build.
+
+## Before you start
+
+- Windows 10 or 11, 64-bit.
+- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder.
+- The programs are not code-signed. If Windows says the PC is protected, choose **More info**, then **Run anyway**.
+- In the Calendar section, follow the setup links:
+  - [Create or pick a Google Cloud project](https://console.cloud.google.com/projectcreate)
+  - [Enable the Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)
+  - [Configure the OAuth consent screen](https://console.cloud.google.com/auth/overview) and add your Google account as a test user
+  - [Create a Desktop OAuth client](https://console.cloud.google.com/auth/clients)
+- Copy the client ID and client secret. Do not put them in the repository.
+- **Test notification** should show a Windows toast. This zip registers DeskSignal for notifications even though it is not installed.
+
+## Connect
+
+1. Start `DeskSignal.exe` and open it from the tray.
+2. In **Google Calendar**, paste the client ID and client secret, then choose **Save Google client**.
+3. Choose **Connect Google Calendar**. Finish sign-in in the browser and allow calendar access.
+4. **Pass:** the Calendar section says **Connected**. Tokens stay in the Windows secret store, not in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.
+
+## Create an event and a reminder
+
+1. Enter a title, a start a few minutes from now, an end after that, and a local reminder of `0` or `1` minute before.
+2. Choose **Create event and reminder**.
+3. **Pass:** the event appears under **Upcoming** and on Google Calendar. A local reminder row appears.
+4. Leave DeskSignal running, including hidden in the tray.
+5. **Pass:** when the reminder time arrives, a notification shows the event title. **Local reminders** then shows that it was notified.
+
+## Also check
+
+- **Disconnect** clears the calendar connection. Creating an event asks you to connect again.
+- Settings and the database stay in `%LOCALAPPDATA%\DeskSignal`. The Google session for Messages stays in `%LOCALAPPDATA%\DeskSignal\MessagesProfile`.
+- SMS sign-in, receive, read, and send still work as in the M2 notes.
+
+## If sign-in fails
+
+- `redirect_uri_mismatch` means the OAuth client is not a Desktop app.
+- An unverified-app warning is expected for a personal Desktop client. Continue with the test user you added.
+- If Google does not return a refresh token, disconnect, connect again, and approve access.
