@@ -1,0 +1,145 @@
+/// Pull a one-time code out of a subject and body. Returns the first confident match.
+/// The source text is not logged by this function.
+pub fn extract_otp(subject: &str, body: &str) -> Option<String> {
+    let text = format!("{subject}\n{body}");
+    if let Some(code) = google_style(&text) {
+        return Some(code);
+    }
+    if let Some(code) = labeled_code(&text) {
+        return Some(code);
+    }
+    None
+}
+
+fn google_style(text: &str) -> Option<String> {
+    // G-123456 is a common Google verification shape.
+    let bytes = text.as_bytes();
+    let lower = text.to_ascii_lowercase();
+    let mut search = 0;
+    while let Some(rel) = lower[search..].find("g-") {
+        let start = search + rel + 2;
+        let digits: String = text[start..].chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        if digits.len() == 6 {
+            let end = start + 6;
+            let before_ok = start == 2 || !bytes[start - 3].is_ascii_alphanumeric();
+            let after_ok = end >= text.len() || !text.as_bytes()[end].is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                return Some(digits);
+            }
+        }
+        search = start;
+    }
+    None
+}
+
+fn labeled_code(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    const LABELS: &[&str] = &[
+        "verification code",
+        "one-time code",
+        "one time code",
+        "one-time password",
+        "security code",
+        "login code",
+        "passcode",
+        "otp",
+        "code is",
+        "code:",
+        "your code",
+    ];
+    for label in LABELS {
+        let mut from = 0;
+        while let Some(rel) = lower[from..].find(label) {
+            let at = from + rel + label.len();
+            if let Some(code) = digits_nearby(&text[at..]) {
+                return Some(code);
+            }
+            // The digits sometimes come before the label: "482193 is your verification code".
+            let before = &text[..from + rel];
+            if let Some(code) = digits_before(before) {
+                return Some(code);
+            }
+            from = at;
+        }
+    }
+    None
+}
+
+fn digits_nearby(text: &str) -> Option<String> {
+    let mut seen_sep = false;
+    let mut digits = String::new();
+    for ch in text.chars().take(32) {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            if digits.len() > 8 {
+                return None;
+            }
+        } else if digits.is_empty() {
+            if ch.is_ascii_alphabetic() && seen_sep {
+                return None;
+            }
+            seen_sep = true;
+        } else {
+            break;
+        }
+    }
+    if (4..=8).contains(&digits.len()) {
+        Some(digits)
+    } else {
+        None
+    }
+}
+
+fn digits_before(text: &str) -> Option<String> {
+    let window: String = text.chars().rev().take(48).collect::<String>().chars().rev().collect();
+    let mut last = None;
+    let mut current = String::new();
+    for ch in window.chars() {
+        if ch.is_ascii_digit() {
+            current.push(ch);
+        } else {
+            if (4..=8).contains(&current.len()) {
+                last = Some(current.clone());
+            }
+            current.clear();
+        }
+    }
+    if (4..=8).contains(&current.len()) {
+        last = Some(current);
+    }
+    last
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_labeled_verification_code() {
+        assert_eq!(
+            extract_otp("Your code", "Your verification code is 482193.").as_deref(),
+            Some("482193")
+        );
+    }
+
+    #[test]
+    fn reads_a_google_g_code() {
+        assert_eq!(
+            extract_otp("G-551902 is your Google verification code", "").as_deref(),
+            Some("551902")
+        );
+    }
+
+    #[test]
+    fn reads_code_before_the_label() {
+        assert_eq!(
+            extract_otp("", "908174 is your verification code").as_deref(),
+            Some("908174")
+        );
+    }
+
+    #[test]
+    fn ignores_a_year_without_a_code_label() {
+        assert_eq!(extract_otp("Sale ends 2026", "Thanks for shopping"), None);
+    }
+}

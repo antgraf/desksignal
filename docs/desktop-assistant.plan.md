@@ -16,10 +16,10 @@ todos:
     status: completed
   - id: m2-sms-helper
     content: "M2 — SMS in the app: sign-in window, receive into the event bus, list and read, send, sign out, show helper state in the tray"
-    status: in_progress
+    status: completed
   - id: m3-gmail
     content: "M3 — Gmail: MailConnector + IMAP XOAUTH2, BYO OAuth wizard, rules, OTP"
-    status: pending
+    status: in_progress
   - id: m4-google-calendar
     content: "M4 — Google Calendar: CalendarProvider + Google impl, local reminders"
     status: in_progress

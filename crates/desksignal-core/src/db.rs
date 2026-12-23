@@ -30,6 +30,21 @@ CREATE TABLE IF NOT EXISTS calendar_reminders (
     fired_at TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mail_messages (
+    uid INTEGER PRIMARY KEY,
+    sender TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    snippet TEXT NOT NULL,
+    otp TEXT,
+    action TEXT NOT NULL,
+    received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mail_rules (
+    id INTEGER PRIMARY KEY,
+    field TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    action TEXT NOT NULL
+);
 ";
 
 pub fn open_database(path: &Path) -> Result<Connection> {
@@ -84,6 +99,23 @@ pub fn open_database(path: &Path) -> Result<Connection> {
             [],
         )?;
     }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS mail_messages (
+            uid INTEGER PRIMARY KEY,
+            sender TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            snippet TEXT NOT NULL,
+            otp TEXT,
+            action TEXT NOT NULL,
+            received_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS mail_rules (
+            id INTEGER PRIMARY KEY,
+            field TEXT NOT NULL,
+            pattern TEXT NOT NULL,
+            action TEXT NOT NULL
+        );",
+    )?;
     Ok(conn)
 }
 
@@ -109,11 +141,11 @@ mod tests {
         let conn = open_database(&path).unwrap();
         let tables: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events', 'calendar_reminders')",
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events', 'calendar_reminders', 'mail_messages', 'mail_rules')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 4);
+        assert_eq!(tables, 6);
     }
 }

@@ -4,6 +4,7 @@ mod calendar;
 mod db;
 mod error;
 mod events;
+mod mail;
 mod paths;
 mod ports;
 mod settings;
@@ -19,6 +20,12 @@ pub use calendar::{
 pub use db::open_database;
 pub use error::{Error, Result};
 pub use events::{list_sms_events, record_sms_event, StoredSmsEvent};
+pub use mail::{
+    delete_mail_rule, extract_otp, list_mail_messages, list_mail_rules, reapply_mail_rules, save_mail_rule,
+    FakeMailConnector, GmailConnector, MailAuth, MailConnector, MailMessage, MailRule, MailRuleAction,
+    MailRuntime, MailSnapshot, OAuthEndpoints, OauthWizard, StoredMailMessage, GMAIL_IMAP_HOST,
+    GMAIL_IMAP_PORT,
+};
 pub use paths::{app_data_dir, database_path, helper_file_name, resolve_helper_path};
 pub use ports::{Autostart, MemoryPorts, Notifier, SecretStore, Tray};
 pub use settings::{load_settings, save_settings, Settings};
