@@ -164,7 +164,7 @@ internal sealed class HelperWindow : Form
         SetState("network_error");
     }
 
-    private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    private async void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         if (!NavigationPolicy.IsMessages(e.Source) || JsonNode.Parse(e.WebMessageAsJson) is not JsonObject message) return;
         if (message.ContainsKey("id")) { _broker.OnPageReply(message); return; }
@@ -172,7 +172,63 @@ internal sealed class HelperWindow : Form
         {
             case "state": OnPageState((string)message["state"]!); break;
             case "message": Emit(message); break;
+            case "pointer": await DeliverInputAsync(message); break;
         }
+    }
+
+    // Script-made clicks are ignored by Google Messages. These go through the browser's input pipeline.
+    private async Task DeliverInputAsync(JsonObject message)
+    {
+        var core = _view.CoreWebView2;
+        var seq = message["seq"]?.DeepClone();
+        var ok = false;
+        try
+        {
+            switch ((string?)message["action"])
+            {
+                case "click" when TryPoint(message, out var x, out var y):
+                    await MouseAsync(core, "mouseMoved", x, y, 0);
+                    await MouseAsync(core, "mousePressed", x, y, 1);
+                    await MouseAsync(core, "mouseReleased", x, y, 1);
+                    ok = true;
+                    break;
+                case "insert" when message["text"] is JsonValue text && text.TryGetValue(out string? value) && value.Length <= 10_000:
+                    await core.CallDevToolsProtocolMethodAsync("Input.insertText", new JsonObject { ["text"] = value }.ToJsonString());
+                    ok = true;
+                    break;
+                case "enter":
+                    await KeyAsync(core, "keyDown", "\r");
+                    await KeyAsync(core, "keyUp", null);
+                    ok = true;
+                    break;
+            }
+        }
+        catch (Exception) { ok = false; }
+        core.PostWebMessageAsJson(new JsonObject { ["input"] = seq, ["ok"] = ok }.ToJsonString());
+    }
+
+    private static bool TryPoint(JsonObject message, out double x, out double y)
+    {
+        x = y = 0;
+        return message["x"] is JsonValue xv && xv.TryGetValue(out x) && double.IsFinite(x)
+            && message["y"] is JsonValue yv && yv.TryGetValue(out y) && double.IsFinite(y);
+    }
+
+    private static Task<string> MouseAsync(CoreWebView2 core, string type, double x, double y, int clickCount) =>
+        core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", new JsonObject
+        {
+            ["type"] = type, ["x"] = x, ["y"] = y, ["button"] = "left", ["clickCount"] = clickCount,
+        }.ToJsonString());
+
+    private static Task<string> KeyAsync(CoreWebView2 core, string type, string? text)
+    {
+        var key = new JsonObject
+        {
+            ["type"] = type, ["key"] = "Enter", ["code"] = "Enter",
+            ["windowsVirtualKeyCode"] = 13, ["nativeVirtualKeyCode"] = 13,
+        };
+        if (text is not null) key["text"] = text;
+        return core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", key.ToJsonString());
     }
 
     private void OnPageState(string state)

@@ -201,7 +201,7 @@
       'layout_changed', 'The previous conversation did not close.');
   }
 
-  async function openThread(id) {
+  async function openConversation(id) {
     await closeThread();
     const link = [...document.querySelectorAll(SEL.listItem)]
       .find(item => readListItem(item)?.conversationId === id)?.querySelector(SEL.listLink);
@@ -209,18 +209,26 @@
     await waitFor(() => inThread(id), 10_000, 'not_found', 'The conversation did not open.');
     await waitFor(() => document.querySelector(`${SEL.compose}, ${SEL.composeReadonly}, ${SEL.message}`), 20_000,
       'not_found', 'The conversation did not load.');
-    await messagesSettled();
   }
 
-  async function messagesSettled() {
+  // Ready when the newest messages stop changing. Older history can keep loading above them.
+  async function recentReady(limit) {
     let previous = '', stableSince = Date.now();
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + 8_000;
     while (Date.now() < deadline) {
-      const ids = messageElements().map(e => e.getAttribute('msg-id')).join();
-      if (ids !== previous || document.querySelector(SEL.messagesLoading)) { previous = ids; stableSince = Date.now(); }
-      if (Date.now() - stableSince > (ids ? 700 : 2_500)) return;
+      const ids = messageElements().map(e => e.getAttribute('msg-id'));
+      const tail = ids.slice(-limit).join();
+      const loading = document.querySelector(SEL.messagesLoading);
+      if (tail !== previous || (loading && ids.length < limit)) { previous = tail; stableSince = Date.now(); }
+      if (tail && Date.now() - stableSince > 400) return;
+      if (!loading && !tail && document.querySelector(`${SEL.compose}, ${SEL.composeReadonly}`) && Date.now() - stableSince > 800) return;
       await sleep(100);
     }
+  }
+
+  async function composeReady() {
+    await waitFor(() => document.querySelector(`${SEL.compose}, ${SEL.composeReadonly}`), 10_000,
+      'not_found', 'The conversation did not load.');
   }
 
   const messageElements = () => [...document.querySelectorAll(SEL.message)];
@@ -252,19 +260,59 @@
 
   const composeText = box => squash('value' in box ? box.value : box.innerText);
 
-  function typeInto(element, text) {
+  // Google Messages ignores clicks and Enter keys that a script creates. The host delivers real ones.
+  let inputSeq = 0;
+  const inputWaiters = new Map();
+
+  function hostInput(request) {
+    const seq = ++inputSeq;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        inputWaiters.delete(seq);
+        reject(new BridgeError('not_sent', 'The browser did not deliver the input. Nothing was sent.'));
+      }, 5_000);
+      inputWaiters.set(seq, { resolve, reject, timer });
+      post({ event: 'pointer', seq, ...request });
+    });
+  }
+
+  function finishInput(data) {
+    const waiter = inputWaiters.get(data.input);
+    if (!waiter) return;
+    inputWaiters.delete(data.input);
+    clearTimeout(waiter.timer);
+    if (data.ok) waiter.resolve();
+    else waiter.reject(new BridgeError('not_sent', 'The browser did not deliver the input. Nothing was sent.'));
+  }
+
+  function selectAll(element) {
     element.focus();
-    if ('value' in element) {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  async function typeInto(element, text) {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      element.focus();
       const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, text);
       element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
       return;
     }
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    getSelection().removeAllRanges();
-    getSelection().addRange(range);
-    document.execCommand(text ? 'insertText' : 'delete', false, text);
+    selectAll(element);
+    if (!text) { document.execCommand('delete', false); return; }
+    await hostInput({ action: 'insert', text });
+    element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+  }
+
+  function visibleSendButton() {
+    return [...document.querySelectorAll(SEL.sendButton)].find(button => {
+      const rect = button.getBoundingClientRect();
+      return !button.disabled && button.getAttribute('aria-disabled') !== 'true' && rect.width > 0 && rect.height > 0;
+    });
   }
 
   async function openNewThread(to, allowContactMatch) {
@@ -272,12 +320,12 @@
     navigate('/conversations/new');
     const input = await waitFor(() => document.querySelector(SEL.contactInput), 15_000,
       'layout_changed', 'The recipient field did not appear.');
-    typeInto(input, to);
+    await typeInto(input, to);
     await sleep(1_500); // contact search
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+    input.focus();
+    await hostInput({ action: 'enter' });
     await waitFor(() => /\/conversations\/(?!new$)[^/]+$/.test(location.pathname) && document.querySelector(SEL.compose),
       20_000, 'not_sent', 'The conversation for this number did not open. Nothing was sent.');
-    await messagesSettled();
     const label = textOf(document.querySelector(SEL.header));
     const same = digits(label).length >= 7 && digits(label).slice(-7) === digits(to).slice(-7);
     if (!same && !allowContactMatch) {
@@ -292,7 +340,7 @@
     if (!conversationId === !to) throw new BridgeError('invalid', 'Give either conversationId or to.');
     if (to && !/^\+?[\d\s().-]{7,20}$/.test(to)) throw new BridgeError('invalid', 'The phone number is not valid.');
 
-    if (to) await openNewThread(to, allowContactMatch); else await openThread(conversationId);
+    if (to) await openNewThread(to, allowContactMatch); else { await openConversation(conversationId); await composeReady(); }
     if (document.querySelector(SEL.composeReadonly)) throw new BridgeError('read_only', 'This conversation does not accept replies.');
 
     const box = await waitFor(() => document.querySelector(SEL.compose), 10_000, 'not_sent', 'The message box did not appear.');
@@ -300,20 +348,29 @@
 
     const threadPath = location.pathname;
     const before = new Set(messageElements().map(e => e.getAttribute('msg-id')));
-    typeInto(box, text);
+    await typeInto(box, text);
     try {
       await waitFor(() => composeText(box) === wanted, 3_000, 'not_sent', 'The text could not be entered. Nothing was sent.');
-      const button = await waitFor(() => {
-        const b = document.querySelector(SEL.sendButton);
-        return b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && b;
-      }, 5_000, 'not_sent', 'The Send button is not available. Nothing was sent.');
+      const button = await waitFor(visibleSendButton, 5_000, 'not_sent', 'The Send button is not available. Nothing was sent.');
       if (location.pathname !== threadPath || !box.isConnected) {
         throw new BridgeError('not_sent', 'The conversation changed before sending. Nothing was sent.');
       }
-      button.click();
+      button.scrollIntoView({ block: 'center', inline: 'center' });
+      const rect = button.getBoundingClientRect();
+      await hostInput({ action: 'click', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
     } catch (error) {
-      if (box.isConnected) typeInto(box, '');
+      if (box.isConnected) await typeInto(box, '');
       throw error;
+    }
+
+    // The click was delivered. If the text is still in the box, Google Messages did not take it.
+    const takenBy = Date.now() + 2_500;
+    while (Date.now() < takenBy && box.isConnected && composeText(box) === wanted && !messageElements().some(e => !before.has(e.getAttribute('msg-id')))) {
+      await sleep(100);
+    }
+    if (box.isConnected && composeText(box) === wanted && !messageElements().some(e => e.getAttribute('is-outgoing') === 'true' && !before.has(e.getAttribute('msg-id')))) {
+      await typeInto(box, '');
+      throw new BridgeError('not_sent', 'Google Messages did not send the message. Nothing was sent.');
     }
 
     // From here on the message may have left, so every problem is "unknown", never an error to retry.
@@ -350,14 +407,17 @@
     },
     async 'messages.list'({ conversationId, limit }) {
       if (!conversationId) throw new BridgeError('invalid', 'conversationId is required.');
-      await openThread(conversationId);
-      return { conversationId, messages: messageElements().map(readMessage).slice(-clampLimit(limit, 25)) };
+      const count = clampLimit(limit, 25);
+      await openConversation(conversationId);
+      await recentReady(count);
+      return { conversationId, messages: messageElements().map(readMessage).slice(-count) };
     },
     send,
   };
 
   let queue = Promise.resolve();
   host.addEventListener('message', ({ data }) => {
+    if (data?.input != null) { finishInput(data); return; }
     if (!data || data.id == null || !Object.hasOwn(methods, data.method)) return;
     queue = queue.then(async () => {
       try {

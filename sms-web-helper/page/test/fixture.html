@@ -18,7 +18,8 @@ const list = () => `<mws-conversations-list>${Object.entries(db).map(([id, c]) =
 function thread(id) {
   const c = db[id]; if (!c) return '';
   return `<div data-e2e-header-title>${esc(c.header ?? c.name)}</div><div data-e2e-messages-list>${c.messages.map(bubble).join('')}</div>` +
-    (c.readonly ? '<div data-e2e-compose-readonly>Read only</div>' : `<div contenteditable="true" data-e2e-message-input-box>${esc(c.draft ?? '')}</div><button data-e2e-send-text-button disabled>Send</button>`);
+    (c.readonly ? '<div data-e2e-compose-readonly>Read only</div>' : `<div contenteditable="true" data-e2e-message-input-box>${esc(c.draft ?? '')}</div>
+      <button data-e2e-send-text-button class="decoy" disabled hidden>Send</button><button data-e2e-send-text-button class="real" disabled>Send</button>`);
 }
 const render = window.render = () => {
   const path = location.pathname.replace(/^\/web(\/u\/\d+)?/, ''), id = /^\/conversations\/([^/]+)$/.exec(path)?.[1];
@@ -27,16 +28,20 @@ const render = window.render = () => {
   $('#app').innerHTML = list() + (view === 'offline' ? '<div data-e2e-phone-no-connection-banner></div>' : '') +
     (dialogText ? `<div role="dialog">${dialogText}</div>` : '') +
     (id === 'new' ? '<input data-e2e-contact-input>' : id ? thread(id) : '');
-  $('[data-e2e-message-input-box]')?.addEventListener('input', e => { $('[data-e2e-send-text-button]').disabled = !e.target.innerText.trim(); });
-  $('[data-e2e-send-text-button]')?.addEventListener('click', () => {
-    const text = $('[data-e2e-message-input-box]').innerText; sends.push({ id, text });
+  const box = $('[data-e2e-message-input-box]');
+  box?.addEventListener('input', e => { $('[data-e2e-send-text-button].real').disabled = !e.target.innerText.trim(); });
+  // Google's compose sends only from a trusted click or a trusted Enter. A script-made event is ignored.
+  const attempt = () => {
+    const text = box.innerText; sends.push({ id, text }); box.innerText = '';
     if (mode.swallow) return;
     const m = { id: 'tmp' + nextId++, text, out: true, rcs: id === '42', status: 'sending' };
     db[id].messages.push(m); render();
     setTimeout(() => { m.id = 'm' + nextId++; m.status = mode.status; render(); }, 300);
-  });
+  };
+  $('[data-e2e-send-text-button].real')?.addEventListener('click', e => { if (e.isTrusted) attempt(); });
+  box?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.isTrusted && box.innerText.trim()) { e.preventDefault(); attempt(); } });
   $('[data-e2e-contact-input]')?.addEventListener('keydown', e => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || !e.isTrusted) return;
     db[77] = { name: 'New', header: window.newHeader ?? e.target.value, snippet: '', unread: false, messages: [] };
     history.pushState(null, '', base + '/conversations/77'); render();
   });

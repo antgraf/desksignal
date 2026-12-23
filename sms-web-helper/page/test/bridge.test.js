@@ -36,6 +36,28 @@ async function open(t, setup = '') {
     return (await page.waitForFunction(i => fromPage.find(m => m.id === i), id, { timeout })).jsonValue();
   };
   const state = name => page.waitForFunction(n => fromPage.filter(m => m.event === 'state').at(-1)?.state === n, name, { timeout: 60_000 });
+  // The real helper turns these requests into trusted browser input. Playwright's mouse and keyboard do the same.
+  let servicing = true;
+  t.after(() => { servicing = false; });
+  (async () => {
+    const done = new Set();
+    while (servicing) {
+      const pending = await page.evaluate(() => fromPage.filter(m => m.event === 'pointer')).catch(() => []);
+      for (const request of pending) {
+        if (done.has(request.seq)) continue;
+        done.add(request.seq);
+        try {
+          if (request.action === 'click') await page.mouse.click(request.x, request.y);
+          else if (request.action === 'insert') await page.keyboard.insertText(request.text);
+          else if (request.action === 'enter') await page.keyboard.press('Enter');
+          await page.evaluate(seq => toPage({ input: seq, ok: true }), request.seq);
+        } catch {
+          await page.evaluate(seq => toPage({ input: seq, ok: false }), request.seq).catch(() => {});
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  })();
   return { page, call, events, state };
 }
 
@@ -81,6 +103,27 @@ test('unread messages already present at start are not reported as new', async t
   const { page, events, state } = await open(t, `db[42].unread = true; render();`); await state('ready');
   await page.waitForTimeout(4500);
   assert.equal((await events('message')).length, 0);
+});
+
+test('a read returns the newest messages without waiting for older history', async t => {
+  const { page, call, state } = await open(t, `
+    db[42].messages = [{ id: 'old', text: 'older' }, { id: 'm1', text: 'See you soon' }, { id: 'm2', text: 'Thanks!', out: true, status: 'delivered' }];
+    const renderThread = render;
+    window.render = () => {
+      renderThread();
+      const list = document.querySelector('[data-e2e-messages-list]');
+      if (!list || window.historyReady) return;
+      list.querySelector('[msg-id=old]')?.remove();
+      if (!window.historyTimer) window.historyTimer = setTimeout(() => { window.historyReady = true; render(); }, 4000);
+    };
+    render();
+  `);
+  await state('ready');
+  const started = Date.now();
+  const { result } = await call('messages.list', { conversationId: '42', limit: 2 });
+  assert.deepEqual(result.messages.map(m => m.messageId), ['m1', 'm2']);
+  assert.ok(Date.now() - started < 2500, 'read waited for older history');
+  assert.equal(await page.evaluate(() => window.historyReady === true), false);
 });
 
 test('reads a thread and leaves it afterwards', async t => {
