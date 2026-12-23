@@ -7,6 +7,49 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
 const KEYRING_SERVICE: &str = "DeskSignal";
+#[cfg(windows)]
+const WINDOWS_TOAST_ID: &str = "app.desksignal";
+
+/// Portable zip builds have no installer shortcut, so Windows drops toasts unless the
+/// AppUserModelID is registered for this user.
+pub fn register_windows_toast_identity() -> Result<()> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        use windows::core::HSTRING;
+        use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let path = format!(r"Software\Classes\AppUserModelId\{WINDOWS_TOAST_ID}");
+        let (key, _) = hkcu
+            .create_subkey(&path)
+            .map_err(|err| Error::msg(format!("Could not register Windows notifications ({err}).")))?;
+        key.set_value("DisplayName", &"DeskSignal")
+            .map_err(|err| Error::msg(format!("Could not register Windows notifications ({err}).")))?;
+        unsafe {
+            SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(WINDOWS_TOAST_ID)).map_err(|err| {
+                Error::msg(format!("Could not register Windows notifications ({err})."))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Open a Google setup page in the system browser.
+pub fn open_setup_link(url: &str) -> Result<()> {
+    let parsed = url::Url::parse(url).map_err(|_| Error::msg("That setup link is not valid."))?;
+    let host = parsed.host_str().unwrap_or("");
+    let allowed = parsed.scheme() == "https"
+        && matches!(
+            host,
+            "console.cloud.google.com" | "developers.google.com" | "support.google.com"
+        );
+    if !allowed {
+        return Err(Error::msg("DeskSignal only opens Google setup pages."));
+    }
+    open_url(parsed.as_str())
+}
 
 pub struct TauriTray {
     app: AppHandle,

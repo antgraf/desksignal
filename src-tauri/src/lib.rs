@@ -18,7 +18,10 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
-use platform::{open_url, KeyringSecrets, TauriAutostart, TauriNotifier, TauriTray};
+use platform::{
+    open_setup_link, open_url, register_windows_toast_identity, KeyringSecrets, TauriAutostart,
+    TauriNotifier, TauriTray,
+};
 
 struct AppState {
     db: Mutex<Connection>,
@@ -194,10 +197,16 @@ fn test_notification(state: State<AppState>) -> Result<(), String> {
     if !settings.notifications_enabled {
         return Err("Notifications are turned off in settings.".into());
     }
+    register_windows_toast_identity().map_err(|err| err.to_string())?;
     state
         .notifier
         .notify("DeskSignal", "Notifications are working.")
         .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn open_google_setup_link(url: String) -> Result<(), String> {
+    open_setup_link(&url).map_err(|err| err.to_string())
 }
 
 fn calendar_status_of(state: &AppState) -> Result<CalendarStatus, String> {
@@ -327,6 +336,9 @@ fn start_reminder_loop(app: AppHandle) {
             .lock()
             .map(|settings| settings.notifications_enabled)
             .unwrap_or(false);
+        if enabled {
+            let _ = register_windows_toast_identity();
+        }
         let now = utc_now_rfc3339();
         let db = state.db.lock();
         if let Ok(db) = db {
@@ -387,6 +399,7 @@ pub fn run() {
             Some(vec![]),
         ))
         .setup(|app| {
+            let _ = register_windows_toast_identity();
             let data_dir = app_data_dir().map_err(|err| err.to_string())?;
             std::fs::create_dir_all(&data_dir).map_err(|err| err.to_string())?;
             let db = desksignal_core::open_database(&database_path(&data_dir))
@@ -496,6 +509,7 @@ pub fn run() {
             send_reply,
             save_app_settings,
             test_notification,
+            open_google_setup_link,
             calendar_status,
             save_calendar_client,
             connect_google_calendar,

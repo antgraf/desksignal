@@ -27,6 +27,29 @@ type CalendarReminder = {
   firedAt: string | null;
 };
 
+const SETUP_LINKS = [
+  {
+    label: "Create or pick a Google Cloud project",
+    url: "https://console.cloud.google.com/projectcreate",
+  },
+  {
+    label: "Enable the Google Calendar API",
+    url: "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com",
+  },
+  {
+    label: "Configure the OAuth consent screen",
+    url: "https://console.cloud.google.com/auth/overview",
+  },
+  {
+    label: "Create a Desktop OAuth client",
+    url: "https://console.cloud.google.com/auth/clients",
+  },
+  {
+    label: "Google desktop OAuth guide",
+    url: "https://developers.google.com/identity/protocols/oauth2/native-app",
+  },
+] as const;
+
 function localInputToRfc3339(value: string): string {
   const date = new Date(value);
   const offsetMin = -date.getTimezoneOffset();
@@ -80,6 +103,12 @@ export function CalendarView() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function openSetupLink(url: string) {
+    await run(async () => {
+      await invoke("open_google_setup_link", { url });
+    });
   }
 
   async function saveClient() {
@@ -138,10 +167,47 @@ export function CalendarView() {
           {status?.hasClient ? " · OAuth client saved" : " · OAuth client needed"}
         </p>
         {status?.detail ? <p className="muted">{status.detail}</p> : null}
-        <p className="muted">
-          In Google Cloud, enable the Calendar API and create a Desktop OAuth client. DeskSignal stores the
-          client and tokens in the OS secret store.
-        </p>
+        <div className="setup">
+          <p>Set up Google Calendar access:</p>
+          <ol>
+            <li>
+              Open{" "}
+              <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[0].url)}>
+                {SETUP_LINKS[0].label}
+              </button>
+              .
+            </li>
+            <li>
+              Open{" "}
+              <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[1].url)}>
+                {SETUP_LINKS[1].label}
+              </button>{" "}
+              for that project.
+            </li>
+            <li>
+              Open{" "}
+              <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[2].url)}>
+                {SETUP_LINKS[2].label}
+              </button>
+              . Choose External, add your Google account as a test user, and save.
+            </li>
+            <li>
+              Open{" "}
+              <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[3].url)}>
+                {SETUP_LINKS[3].label}
+              </button>
+              . Create credentials, choose <strong>Desktop app</strong>, then copy the client ID and client secret.
+            </li>
+            <li>Paste them below, save the Google client, then connect.</li>
+          </ol>
+          <p className="muted">
+            DeskSignal stores the client and tokens in the OS secret store. More detail:{" "}
+            <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[4].url)}>
+              {SETUP_LINKS[4].label}
+            </button>
+            .
+          </p>
+        </div>
         <label>
           OAuth client ID
           <input

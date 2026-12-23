@@ -86,6 +86,7 @@ export function App() {
   const [reply, setReply] = useState("");
   const [sendNote, setSendNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notifyNote, setNotifyNote] = useState<string | null>(null);
 
   const ready = snapshot?.helper.state === "ready";
 
@@ -195,6 +196,7 @@ export function App() {
   async function notify() {
     await run(async () => {
       await invoke("test_notification");
+      setNotifyNote("Sent a test notification. Check the Windows notification area.");
     });
   }
 
@@ -351,6 +353,7 @@ export function App() {
           </button>
         </div>
         {saved ? <p className="muted">Saved.</p> : null}
+        {notifyNote ? <p className="muted">{notifyNote}</p> : null}
       </section>
 
       {error ? <p className="error">{error}</p> : null}

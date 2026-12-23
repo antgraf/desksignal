@@ -7,9 +7,13 @@ This build creates Google Calendar events and local reminders. SMS from the prev
 - Windows 10 or 11, 64-bit.
 - Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder.
 - The programs are not code-signed. If Windows says the PC is protected, choose **More info**, then **Run anyway**.
-- Create a Google Cloud project, enable the **Google Calendar API**, and create an OAuth client of type **Desktop app**.
-- On the OAuth consent screen, add your Google account as a test user if the app is still in testing.
+- In the Calendar section, follow the setup links:
+  - [Create or pick a Google Cloud project](https://console.cloud.google.com/projectcreate)
+  - [Enable the Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)
+  - [Configure the OAuth consent screen](https://console.cloud.google.com/auth/overview) and add your Google account as a test user
+  - [Create a Desktop OAuth client](https://console.cloud.google.com/auth/clients)
 - Copy the client ID and client secret. Do not put them in the repository.
+- **Test notification** should show a Windows toast. This zip registers DeskSignal for notifications even though it is not installed.
 
 ## Connect
 

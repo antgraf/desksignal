@@ -130,3 +130,18 @@ button:disabled {
   opacity: 0.55;
   cursor: default;
 }
+
+.setup ol {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 6px;
+}
+
+button.link {
+  background: none;
+  color: #8fd4c0;
+  padding: 0;
+  border-radius: 0;
+  text-decoration: underline;
+}

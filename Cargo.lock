@@ -768,6 +768,9 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-autostart",
  "tauri-plugin-notification",
+ "url",
+ "windows",
+ "winreg",
 ]
 
 [[package]]
