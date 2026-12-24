@@ -79,10 +79,10 @@ async Task RunAsync(string[] parts)
             break;
         case ["sendto", var number, var text]:
             try { Report(await helper.SendToNumberAsync(number, text)); }
-            catch (MessagesException e) when (e.Code == "recipient_unverified")
+            catch (MessagesException e) when (e.Code == "recipient_unverified" && e.Confirmation is { } confirmation)
             {
-                Console.Write($"Google Messages opened \"{e.Recipient}\" for {number}. Send to it? (y/n) ");
-                if (Console.ReadLine()?.Trim() == "y") Report(await helper.SendToNumberAsync(number, text, allowContactMatch: true));
+                Console.Write($"Google Messages opened \"{confirmation.Recipient}\" for {number}. Send to it? (y/n) ");
+                if (Console.ReadLine()?.Trim() == "y") Report(await helper.SendToNumberAsync(number, text, confirmation));
             }
             break;
         default: Console.WriteLine("Not understood. Run 'list' first, then use the number shown."); break;

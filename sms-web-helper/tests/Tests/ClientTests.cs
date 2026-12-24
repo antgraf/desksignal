@@ -24,12 +24,14 @@ public class ClientTests
     }
 
     [Fact]
-    public async Task A_refused_send_throws_with_the_recipient()
+    public async Task A_refused_send_round_trips_the_confirmed_name_and_thread()
     {
         await using var helper = Create();
         helper.Start();
         var error = await Assert.ThrowsAsync<MessagesException>(() => helper.SendToNumberAsync("+12125550100", "refuse"));
         Assert.Equal(("recipient_unverified", "Mom"), (error.Code, error.Recipient));
+        Assert.Equal(new ContactConfirmation("Mom", "/web/u/0/conversations/42"), error.Confirmation);
+        Assert.Equal("sent", (await helper.SendToNumberAsync("+12125550100", "refuse", error.Confirmation)).Status);
     }
 
     [Fact]

@@ -18,8 +18,9 @@ while (Console.ReadLine() is { } line)
             break;
         case "send" when text == "crash":
             return 3;
-        case "send" when text == "refuse":
-            Console.WriteLine($$$"""{"id":{{{id}}},"error":{"code":"recipient_unverified","message":"No.","recipient":"Mom"}}""");
+        case "send" when text == "refuse" && ((string?)request["params"]?["confirmation"]?["recipient"] != "Mom" ||
+            (string?)request["params"]?["confirmation"]?["threadPath"] != "/web/u/0/conversations/42"):
+            Console.WriteLine($$$$"""{"id":{{{{id}}}},"error":{"code":"recipient_unverified","message":"No.","recipient":"Mom","confirmation":{"recipient":"Mom","threadPath":"/web/u/0/conversations/42"}}}""");
             break;
         case "send":
             Console.WriteLine(new JsonObject { ["event"] = "message", ["conversationId"] = "42", ["from"] = "Zoë", ["text"] = text, ["source"] = "notification", ["receivedAt"] = "2026-12-22T22:24:00Z" }.ToJsonString());
