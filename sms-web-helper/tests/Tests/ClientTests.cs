@@ -17,19 +17,23 @@ public class ClientTests
         helper.Start();
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.Equal("Zoë", Assert.Single(await helper.ListConversationsAsync()).Name);
-        Assert.Equal("a\nb", Assert.Single(await helper.ListMessagesAsync("42")).Text);
-        Assert.Equal("sent", (await helper.SendAsync("42", "línea 1\nlínea 2 👍")).Status);
+        var conversation = Assert.Single(await helper.ListConversationsAsync());
+        Assert.Equal("Zoë", conversation.Name);
+        Assert.Equal("/web/u/0", conversation.AccountPath);
+        Assert.Equal("a\nb", Assert.Single(await helper.ListMessagesAsync("42", accountPath: conversation.AccountPath)).Text);
+        Assert.Equal("sent", (await helper.SendAsync("42", "línea 1\nlínea 2 👍", accountPath: conversation.AccountPath)).Status);
         Assert.Equal("línea 1\nlínea 2 👍", (await incoming.Task.WaitAsync(TimeSpan.FromSeconds(10))).Text);
     }
 
     [Fact]
-    public async Task A_refused_send_throws_with_the_recipient()
+    public async Task A_refused_send_round_trips_the_confirmed_name_and_thread()
     {
         await using var helper = Create();
         helper.Start();
         var error = await Assert.ThrowsAsync<MessagesException>(() => helper.SendToNumberAsync("+12125550100", "refuse"));
         Assert.Equal(("recipient_unverified", "Mom"), (error.Code, error.Recipient));
+        Assert.Equal(new ContactConfirmation("Mom", "/web/u/0/conversations/42"), error.Confirmation);
+        Assert.Equal("sent", (await helper.SendToNumberAsync("+12125550100", "refuse", error.Confirmation)).Status);
     }
 
     [Fact]

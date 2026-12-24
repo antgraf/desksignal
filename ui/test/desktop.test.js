@@ -1,0 +1,213 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+let browser;
+before(async () => {
+  const executablePath = process.env.CHROME_PATH;
+  browser = await chromium.launch({ executablePath, channel: executablePath ? undefined : "chrome" });
+});
+after(() => browser?.close());
+
+async function desktop(t, options = {}) {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "https://desktop.invalid") return route.abort();
+    const path = url.pathname === "/" ? "/index.html" : url.pathname;
+    return route.fulfill({ path: fileURLToPath(new URL("../dist" + path, import.meta.url)) });
+  });
+  await page.addInitScript((options) => {
+    window.sends = [];
+    window.creates = [];
+    window.retries = [];
+    window.helperState = "ready";
+    window.accountPath = "/web/u/0";
+    window.__TAURI_INTERNALS__ = {
+      async invoke(command, args) {
+        switch (command) {
+          case "get_snapshot":
+            return { helper: { state: window.helperState }, settings: {}, events: [],
+              smsStorageWarning: options.warning };
+          case "mail_snapshot": return {};
+          case "calendar_status": return { connected: !!options.calendar, hasClient: true };
+          case "connect_google_calendar": throw new Error("No fresh refresh token");
+          case "list_calendar_events": return [];
+          case "list_calendar_reminders": return [];
+          case "create_calendar_event":
+            window.creates.push(args);
+            if (options.calendar === "uncertain") {
+              throw new Error("Event creation is unconfirmed. Check Google Calendar before trying again.");
+            }
+            return { event: { ...args, id: "confirmed" }, reminderScheduled: false };
+          case "retry_calendar_reminder":
+            window.retries.push(args);
+            return;
+          case "sign_out_messages": window.helperState = "signed_out"; return;
+          case "refresh_status": return { state: window.helperState };
+          case "list_conversations":
+            return ["Alpha", "Beta"].map((name, i) => ({
+              conversationId: String(i + 1), name, accountPath: window.accountPath,
+            }));
+          case "list_messages":
+            if (args.accountPath !== window.accountPath) throw new Error("Account changed");
+            if (args.conversationId === "2") {
+              if (options.rejectBeta) throw new Error("Beta timeout");
+              if (options.delayBeta) await new Promise(resolve => { window.releaseBeta = resolve; });
+              return [{ messageId: "b", text: "Beta only" }];
+            }
+            return [{ messageId: "a", text: "Alpha only" }];
+          case "send_reply":
+            window.sends.push(args);
+            if (options.delaySend) await new Promise(resolve => { window.releaseSend = resolve; });
+            return { status: args.conversationId === "1" ? "unknown" : "sent" };
+          default: throw new Error("Unexpected command " + command);
+        }
+      },
+    };
+  }, options);
+  await page.goto("https://desktop.invalid/");
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  const reply = page.getByLabel("Reply", { exact: true });
+  return { page, click, reply, sends: () => page.evaluate(() => window.sends) };
+}
+
+async function alpha(t, options) {
+  const app = await desktop(t, options);
+  await app.click("List conversations");
+  await app.click("Alpha");
+  await app.reply.fill("Alpha draft");
+  return app;
+}
+
+test("a rejected switch removes the previous conversation and disables sending", async t => {
+  const { page, click, reply, sends } = await alpha(t, { rejectBeta: true });
+  await click("Beta");
+  await page.getByText("Error: Beta timeout").waitFor();
+  assert.equal(await page.getByText("Alpha only").count(), 0);
+  assert.equal(await reply.inputValue(), "");
+  assert.ok(await reply.isDisabled());
+  assert.ok(await page.getByRole("button", { name: "Send reply" }).isDisabled());
+  assert.deepEqual(await sends(), []);
+});
+
+test("an unconfirmed draft and warning never follow a successful switch", async t => {
+  const { page, click, reply, sends } = await alpha(t);
+  await click("Send reply");
+  await page.getByText(/Not confirmed/).waitFor();
+  await click("Beta");
+  await page.getByText("Beta only").waitFor();
+  assert.equal(await reply.inputValue(), "");
+  assert.equal(await page.getByText(/Not confirmed/).count(), 0);
+  await page.getByRole("heading", { name: "Conversation with Beta" }).waitFor();
+  await reply.fill("Beta reply");
+  await click("Send reply");
+  await page.getByText("Send status: sent.").waitFor();
+  assert.deepEqual(await sends(), [
+    { accountPath: "/web/u/0", conversationId: "1", text: "Alpha draft" },
+    { accountPath: "/web/u/0", conversationId: "2", text: "Beta reply" },
+  ]);
+});
+
+test("sign-out clears a draft even when the next session reuses a conversation ID", async t => {
+  const { page, click, reply } = await alpha(t);
+  await click("Sign out");
+  await page.getByText("Signed out", { exact: true }).waitFor();
+  await page.evaluate(() => { window.helperState = "ready"; });
+  await click("Refresh status");
+  await click("List conversations");
+  await click("Alpha");
+  await page.getByText("Alpha only").waitFor();
+  assert.equal(await reply.inputValue(), "");
+});
+
+test("a delayed read cannot restore a conversation after session loss", async t => {
+  const { page, click, reply } = await alpha(t, { delayBeta: true });
+  await click("Beta");
+  await page.waitForFunction(() => !!window.releaseBeta);
+  assert.ok(await reply.isDisabled());
+  await page.evaluate(() => { window.helperState = "signed_out"; });
+  await page.getByText("Signed out", { exact: true }).waitFor();
+  await page.evaluate(() => window.releaseBeta());
+  await page.locator("button:enabled", { hasText: "Refresh status" }).waitFor();
+  assert.equal(await page.getByText("Beta only").count(), 0);
+  assert.equal(await reply.inputValue(), "");
+});
+
+test("a refreshed list from another account invalidates the draft even for the same ID", async t => {
+  const { page, click, reply } = await alpha(t);
+  await page.evaluate(() => { window.accountPath = "/web/u/1"; });
+  await click("List conversations");
+  await page.getByText("Choose a conversation to read it.").waitFor();
+  assert.ok(await reply.isDisabled());
+  assert.equal(await reply.inputValue(), "");
+});
+
+test("session loss during send preserves only the uncertainty warning", async t => {
+  const { page, click, reply, sends } = await alpha(t, { delaySend: true });
+  await click("Send reply");
+  await page.waitForFunction(() => !!window.releaseSend);
+  await page.evaluate(() => { window.helperState = "stopped"; });
+  await page.getByText("Stopped", { exact: true }).waitFor();
+  await page.evaluate(() => window.releaseSend());
+  await page.getByText(/Not confirmed/).waitFor();
+  assert.equal(await reply.inputValue(), "");
+  assert.equal(await page.getByText("Alpha only").count(), 0);
+  assert.equal((await sends()).length, 1);
+});
+
+test("incoming storage failures are visible in the desktop", async t => {
+  const warning = "Incoming messages not saved this session: 1. Check Google Messages.";
+  const { page } = await desktop(t, { warning });
+  assert.equal(await page.getByRole("alert").innerText(), warning);
+});
+
+async function eventForm(t, calendar) {
+  const { page, click } = await desktop(t, { calendar });
+  await page.getByLabel("Title", { exact: true }).fill("Review");
+  await page.getByLabel("Start", { exact: true }).fill("2030-01-03T10:00");
+  await page.getByLabel("End", { exact: true }).fill("2030-01-03T11:00");
+  return {
+    page, click,
+    minutes: page.getByLabel("Local reminder, minutes before"),
+    create: page.getByRole("button", { name: "Create event and reminder" }),
+  };
+}
+
+test("invalid reminders never create an event, local retries reuse the confirmed event", async t => {
+  const { page, click, minutes, create } = await eventForm(t, "partial");
+  for (const invalid of ["", "-1", "1.5", "10081"]) {
+    await minutes.fill(invalid);
+    await create.click();
+    await page.getByText(/whole number of reminder minutes/).waitFor();
+  }
+  assert.equal(await page.evaluate(() => window.creates.length), 0);
+  await minutes.fill("5");
+  await create.click();
+  await page.getByText(/Google created/).waitFor();
+  assert.ok(await create.isDisabled());
+  await minutes.fill("30");
+  await click("Retry local reminder");
+  await page.getByText(/Scheduled the reminder/).waitFor();
+  const [creates, retries] = await page.evaluate(() => [window.creates, window.retries]);
+  assert.equal(creates.length, 1);
+  assert.deepEqual(retries, [{ event: { ...creates[0], id: "confirmed" }, reminderMinutes: 5 }]);
+});
+
+test("an uncertain calendar submission warns before any manual resubmission", async t => {
+  const { page, create } = await eventForm(t, "uncertain");
+  await create.click();
+  await page.getByText(/Check Google Calendar before trying again/).waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.creates.length, window.retries.length]), [1, 0]);
+});
+
+test("failed calendar reconnection asks for verification without assuming which account is active", async t => {
+  const { page, click } = await desktop(t, { calendar: "connected" });
+  await click("Connect Google Calendar");
+  await page.getByText(/Verify the active Google account/).waitFor();
+  await page.getByText(/No fresh refresh token/).waitFor();
+  assert.equal(await page.evaluate(() => window.creates.length), 0);
+});

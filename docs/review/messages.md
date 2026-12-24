@@ -6,6 +6,10 @@ These are code observations and proposed fixes. Isolated Node probes of the brid
 
 ## MSG-1 · P1 · A lost click acknowledgement can invite a duplicate send
 
+[PR #11](https://github.com/antgraf/desksignal/pull/11) · [Tested code 0327888](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c) · [Results and remaining checks](README.md#regression-checks-for-the-p1-fixes)
+
+**Implemented, pending live verification.** `send` now treats dispatch as the uncertainty boundary. A lost host acknowledgement or exception after dispatch returns `unknown`. The bridge observes delivery for up to 30 seconds without retrying or clearing a draft. Chrome regressions in `page/test/bridge.test.js` reproduce the lost acknowledgement and a 3.2-second delayed page update. Both pass with one click. Repeat the [send check](../../sms-web-helper/README.md#3-send) on Windows with a paired test phone.
+
 **Evidence and trigger.** In `page/bridge.js:267–285,349–374`, `hostInput` emits a click request and rejects with `not_sent` after five seconds. In `src/Helper/HelperWindow.cs:180–207`, `DeliverInputAsync` dispatches mouse release before posting the acknowledgement. If that acknowledgement is delayed after a successful click, `send` propagates a clean failure. Even with an acknowledgement, a slow page that keeps the draft visible for 2.5 seconds without a new outgoing bubble can produce the same claim. The caller may send again.
 
 **Change.** Track whether the final click has been requested. From that point on, return confirmed status when available and `unknown` for ambiguous outcomes, including host timeouts and exceptions. Avoid clearing a draft that may now belong to the user. Keep explicit pre-click refusals.
@@ -14,6 +18,10 @@ These are code observations and proposed fixes. Isolated Node probes of the brid
 
 ## MSG-2 · P1 · A thread switch can redirect a reply or mislabel a read
 
+[PR #11](https://github.com/antgraf/desksignal/pull/11) · [Tested code 0327888](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c) · [Results and remaining checks](README.md#regression-checks-for-the-p1-fixes)
+
+**Implemented, pending live verification.** `openConversation`, `recentReady` and `send` pin the original account and thread path. Clients pass the listed `accountPath` back for reads and replies. The page checks trusted input targets and keeps a guard for delayed host events after timeout. Chrome regressions cover account changes between requests and while queued, switching during loading and read stabilization, and replacing the draft before a click arrives 5.3 seconds later. They verify no misdirected send, no disclosure of the other thread and preservation of the other draft. WebView2 timing against the live site still needs a Windows check. An account path is a web slot, so clients must still discard selections on sign-out.
+
 **Evidence and trigger.** `page/bridge.js:204–231,343–360,409–413` checks the requested path once in `openConversation`. If the visible helper switches from thread 42 to 44 while 42 is still loading, the global compose query can resolve against 44. The later `threadPath` snapshot then validates 44 against itself. Likewise, switching during `recentReady` can return 44's bubbles labeled as 42.
 
 **Change.** Bind the operation to the requested account path and thread before waiting for content. Recheck after asynchronous waits, before typing, before clicking and before extracting messages or status. Abort on a mismatch and preserve the other draft. Apply MSG-1 after click dispatch.
@@ -21,6 +29,10 @@ These are code observations and proposed fixes. Isolated Node probes of the brid
 **Acceptance.** In the fixture, display path 42 with no compose box or messages, then open a writable 44 during loading. Assert no text insertion or click in 44 and an interrupted send. Switch during the read stability delay and require an error without 44's content. Retain the back-to-back send test.
 
 ## MSG-3 · P1 · Number matching can approve another recipient
+
+[PR #11](https://github.com/antgraf/desksignal/pull/11) · [Tested code 0327888](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c) · [Results and remaining checks](README.md#regression-checks-for-the-p1-fixes)
+
+**Implemented, pending live verification.** `openNewThread` compares full digits and requires an explicitly confirmed path and label for saved names. The sample and .NET client use the [updated protocol](../../sms-web-helper/README.md#use-it-from-your-app). Migrate callers of the old boolean parameter. Chrome cases cover conflicting numbers, empty headers, changed contacts, changed threads and unchanged confirmation. The .NET fake verifies the confirmation round trip. Manually check the rendered number and saved contact labels on a paired Windows test session.
 
 **Evidence and trigger.** This affects `send` with `to`, including sample `sendto`. In `page/bridge.js:318–335`, `openNewThread` considers +1 212 555 0100 equal to +1 646 555 0100 because only the last seven digits count. For names, `src/Sample/Program.cs:80–85` repeats the search with `allowContactMatch: true`. The second result can differ from the name the user confirmed. Either path can send to an unintended contact.
 

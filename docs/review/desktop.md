@@ -1,8 +1,20 @@
 # Desktop UI and Windows integration
 
-Open findings on `7dfaeaa`. Paths start at the repository root. For UI regressions, run `npm ci --prefix ui`, `npm run build --prefix ui` and `npm ci --prefix sms-web-helper/page`. Use that project's Playwright Core with Chrome. Intercept all requests to serve `ui/dist` at a test origin. Before navigation, stub `window.__TAURI_INTERNALS__.invoke(command, args)` with synthetic responses and capture arguments in memory. Return an empty list for local reminders and a disconnected calendar unless testing Calendar. Never forward actions to a real account.
+Findings on `7dfaeaa`. APP-2 through APP-6 remain open. Paths start at the repository root.
+Run `npm ci --prefix ui` then `npm test --prefix ui` with Chrome. Extend
+[`desktop.test.js`](../../ui/test/desktop.test.js) for UI regressions. It serves the built UI
+from an intercepted origin with synthetic desktop responses. Never forward test actions to a real account.
 
 ## APP-1 · P1 · A failed thread switch can send a draft to the wrong person
+
+[PR #11](https://github.com/antgraf/desksignal/pull/11) · [Tested code 0327888](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c) · [Results and remaining checks](README.md#regression-checks-for-the-p1-fixes)
+
+**Implemented.** The composer now belongs to a successfully loaded conversation. Switching
+clears it immediately. Sign-out and loss of ready status invalidate outstanding reads.
+The four original APP-1 regressions failed on the previous build and passed after the change.
+Additional checks cover account path changes with reused IDs and session loss mid-send.
+The latter preserves a generic uncertainty warning without restoring the draft.
+The tests use mocked desktop commands. Live device checks remain in [M2](../m2-windows-test.md).
 
 **Reproduced in Chrome.** Return a ready helper and two conversations, Alpha and Beta. Open Alpha, type “Alpha draft”, then reject Beta's `list_messages` with a timeout. Alpha's messages remain visible. Clicking Send passed `{conversationId: "Beta", text: "Alpha draft"}` to the fake `send_reply`. In `ui/src/App.tsx:140–182,265–289`, selection changes before the read succeeds. The draft is shared even on successful switches and survives sign-out. The command at `src-tauri/src/lib.rs:158–168` trusts the supplied ID.
 

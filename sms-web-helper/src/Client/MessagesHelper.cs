@@ -71,18 +71,33 @@ public sealed class MessagesHelper : IAsyncDisposable
         Read<List<Conversation>>((await CallAsync("conversations.list", new() { ["limit"] = limit }, cancel))?["conversations"]);
 
     /// <summary>Opens the conversation to read it, which can mark it as read on the phone.</summary>
-    public async Task<IReadOnlyList<Message>> ListMessagesAsync(string conversationId, int limit = 25, CancellationToken cancel = default) =>
-        Read<List<Message>>((await CallAsync("messages.list", new() { ["conversationId"] = conversationId, ["limit"] = limit }, cancel))?["messages"]);
+    public async Task<IReadOnlyList<Message>> ListMessagesAsync(string conversationId, int limit = 25, CancellationToken cancel = default, string? accountPath = null)
+    {
+        var parameters = ThreadParameters(conversationId, accountPath);
+        parameters["limit"] = limit;
+        return Read<List<Message>>((await CallAsync("messages.list", parameters, cancel))?["messages"]);
+    }
 
-    public Task<SendResult> SendAsync(string conversationId, string text, CancellationToken cancel = default) =>
-        SendAsync(new JsonObject { ["conversationId"] = conversationId, ["text"] = text }, cancel);
+    public Task<SendResult> SendAsync(string conversationId, string text, CancellationToken cancel = default, string? accountPath = null)
+    {
+        var parameters = ThreadParameters(conversationId, accountPath);
+        parameters["text"] = text;
+        return SendAsync(parameters, cancel);
+    }
 
-    /// <param name="allowContactMatch">
+    private static JsonObject ThreadParameters(string conversationId, string? accountPath)
+    {
+        var parameters = new JsonObject { ["conversationId"] = conversationId };
+        if (accountPath is not null) parameters["accountPath"] = accountPath;
+        return parameters;
+    }
+
+    /// <param name="confirmation">
     /// Google Messages shows a saved contact's name instead of the number. By default that stops the send with
-    /// "recipient_unverified"; pass true after the user confirmed <see cref="MessagesException.Recipient"/>.
+    /// "recipient_unverified". Only pass <see cref="MessagesException.Confirmation"/> after explicit user approval.
     /// </param>
-    public Task<SendResult> SendToNumberAsync(string number, string text, bool allowContactMatch = false, CancellationToken cancel = default) =>
-        SendAsync(new JsonObject { ["to"] = number, ["text"] = text, ["allowContactMatch"] = allowContactMatch }, cancel);
+    public Task<SendResult> SendToNumberAsync(string number, string text, ContactConfirmation? confirmation = null, CancellationToken cancel = default) =>
+        SendAsync(new JsonObject { ["to"] = number, ["text"] = text, ["confirmation"] = JsonSerializer.SerializeToNode(confirmation, Json) }, cancel);
 
     private async Task<SendResult> SendAsync(JsonObject parameters, CancellationToken cancel) =>
         Read<SendResult>(await CallAsync("send", parameters, cancel));
@@ -158,7 +173,8 @@ public sealed class MessagesHelper : IAsyncDisposable
                 if (message["error"] is JsonObject error)
                 {
                     request.Completion.TrySetException(new MessagesException(
-                        (string?)error["code"] ?? "internal", (string?)error["message"] ?? "", (string?)error["recipient"]));
+                        (string?)error["code"] ?? "internal", (string?)error["message"] ?? "", (string?)error["recipient"],
+                        ReadConfirmation(error["confirmation"])));
                 }
                 else
                 {
@@ -167,6 +183,12 @@ public sealed class MessagesHelper : IAsyncDisposable
                 break;
         }
     }
+
+    private static ContactConfirmation? ReadConfirmation(JsonNode? node) =>
+        node is JsonObject data &&
+        data["recipient"] is JsonValue recipient && recipient.TryGetValue(out string? name) && !string.IsNullOrWhiteSpace(name) &&
+        data["threadPath"] is JsonValue thread && thread.TryGetValue(out string? path) && !string.IsNullOrWhiteSpace(path)
+            ? new(name, path) : null;
 
     private void SetState(string state)
     {

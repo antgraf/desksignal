@@ -1,6 +1,7 @@
 # Rust core and SMS integration
 
-Reviewed `7dfaeaa`. All records are open. Paths beginning with `src/` or
+Reviewed `7dfaeaa`. CORE-1 and CORE-2 have fixes based on `941ad00`.
+CORE-3 through CORE-7 remain open. Paths beginning with `src/` or
 `tests/` are relative to [desksignal-core](../../crates/desksignal-core/).
 Other paths start at the repository root. Run `cargo test -p desksignal-core`
 from the root after adding regression cases. Use temporary databases and
@@ -12,6 +13,8 @@ identified below. The proposed tests describe acceptance criteria.
 
 ## CORE-1 · P1 · Preserve uncertainty after sending
 
+[PR #11](https://github.com/antgraf/desksignal/pull/11) · [Tested code 0327888](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c) · [Results and remaining checks](README.md#regression-checks-for-the-p1-fixes)
+
 **Failure.** Have the fake helper log a send and reply with its matching ID
 and an empty result. In `src/sms/helper.rs:185–194,311–314,357–365`,
 `HelperClient::send` propagates the missing-status decode error. Only two
@@ -22,10 +25,13 @@ retry could duplicate a text. The existing test uses an explicit
 `unknown` reply, which already works. Coordinate refusal classification
 with [MSG-1](messages.md), which covers click acknowledgement in the page.
 
-**Proposed change.** Track dispatch and typed refusal codes. Return
-`unknown` with the requested conversation ID when dispatch is possible
-and the outcome cannot be established. Keep definitive pre-send refusals
-as errors. Never retry a send automatically.
+**Implemented.** `HelperClient::request` distinguishes failures before
+writing from typed replies and uncertain outcomes. `send_with_timeout`
+keeps explicit refusals as errors and returns `unknown` with the requested
+conversation ID for malformed, mismatched or indeterminate replies. It
+never retries. Pass the listed conversation's `account_path` before its ID to
+the Rust read and send methods. A mismatched read result cannot open the composer.
+Run `cargo test -p desksignal-core --test helper_status`.
 
 **Acceptance.** Simulate an empty result, an internal error after logging,
 an exit after reading and an unanswered request with a short test deadline.
@@ -33,6 +39,8 @@ Each returns `unknown` with one log entry. Explicit `not_sent` stays an error
 and a valid `sent` reply succeeds.
 
 ## CORE-2 · P1 · Surface lost incoming messages
+
+[PR #11](https://github.com/antgraf/desksignal/pull/11) · [Tested code 0327888](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c) · [Results and remaining checks](README.md#regression-checks-for-the-p1-fixes)
 
 **Failure.** In `src-tauri/src/lib.rs:356–385,413–431,487`,
 `handle_helper_event` drops events if setup takes longer than about one
@@ -42,10 +50,14 @@ message disappears from both Incoming and notifications without a warning.
 The page consumes the original notification in
 `sms-web-helper/page/bridge.js:87–104`.
 
-**Proposed change.** Start the channel consumer once app state is managed.
-Handle successful inserts, duplicates and errors separately. Surface a
-content-free degraded status, retry transient storage errors with bounded
-backoff and make any exhausted or dropped event count visible.
+**Implemented.** Startup events queue until the shell manages app state.
+`SmsStorage` in `src/events.rs` retries failed inserts after 200 and 800 ms
+outside the database lock. Only a new insert enables a notification.
+`smsStorageWarning` reports retry or failure count for the current
+session. The queue and count are in memory and do not survive process exit.
+Run `cargo test -p desksignal-core events::tests` and the helper tests
+above. The delayed-consumer fixture covers the channel and storage.
+Live tray startup and Windows notifications still need manual verification.
 
 **Acceptance.** Delay setup beyond one second with a queued fixture.
 Use a temporary SQLite trigger aborting an insert, then remove it before

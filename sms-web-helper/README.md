@@ -63,7 +63,7 @@ helper.Start();
 **Anything else:** start `desksignal-messages.exe --stdio` and exchange one UTF-8 JSON object per line. The helper exits when its stdin closes.
 
 ```json
-{"id":7,"method":"send","params":{"conversationId":"42","text":"Thanks!"}}
+{"id":7,"method":"send","params":{"accountPath":"/web/u/0","conversationId":"42","text":"Thanks!"}}
 {"id":7,"result":{"status":"sent","messageId":"...","kind":"rcs","conversationId":"42"}}
 {"event":"message","conversationId":"42","from":"Alex","text":"Your code is 123456","source":"notification","receivedAt":"2026-12-22T22:24:00.000Z"}
 ```
@@ -72,9 +72,9 @@ helper.Start();
 |---|---|---|
 | `status` | | `state`, `version` |
 | `show`, `hide` | | Opens or hides the Google Messages window |
-| `conversations.list` | `limit` | `conversations` that the page has loaded |
-| `messages.list` | `conversationId`, `limit` | the newest `messages` the page has loaded, oldest first. It returns as soon as those are on screen |
-| `send` | `conversationId` or `to`, `text`, `allowContactMatch` | `status`, `messageId`, `kind`, `conversationId` |
+| `conversations.list` | `limit` | `conversations` that the page has loaded, each with `accountPath` and `conversationId` |
+| `messages.list` | `accountPath`, `conversationId`, `limit` | Required `conversationId` matching the request and required `messages` array. Returns the newest messages the page has loaded, oldest first, as soon as they are on screen |
+| `send` | `accountPath` and `conversationId` or `to`, `text`, optional `confirmation` for saved contacts | `status`, `messageId`, `kind`, `conversationId` |
 | `sign_out` | | Clears the helper's browser profile |
 
 **Events**
@@ -88,11 +88,23 @@ helper.Start();
 
 - `sent`, `delivered`, `read` or `failed`, as Google Messages shows it.
 - `accepted`: it is in the conversation, but no delivery status is shown.
-- `unknown`: it may have been sent. **Never resend automatically**, because the person could get it twice.
+- `unknown`: it may have been sent. This includes a lost click acknowledgement, a thread switch after dispatch or an inconclusive page update. **Never resend automatically**, because the person could get it twice. Check the conversation first.
 
 An `error` reply to `send` means nothing was sent. Codes: `invalid`, `not_ready`, `not_found`, `not_sent`, `read_only`, `draft_present`, `recipient_unverified`, `interrupted`, `layout_changed`, `internal`.
 
-`recipient_unverified` happens with `to` when the conversation that opens shows a contact name instead of the number. Show the returned `recipient` to the user, then repeat with `allowContactMatch: true`.
+Pass the listed `accountPath` unchanged alongside the conversation ID on every read and reply. In .NET, pass `accountPath: conversation.AccountPath` to `ListMessagesAsync` and `SendAsync`. A changed account path or thread before dispatch returns `interrupted`. Legacy requests omitting the path use the account active when the page receives the request and cannot detect an earlier switch. Account paths identify web slots and can be reused after sign-out. Discard cached conversations on session loss.
+
+The helper does not erase an unconfirmed draft. If host input times out before reaching the page, the page guards against late delivery and refuses further automated input until acknowledgement or page reload. Check the conversation before taking any further action.
+
+**Sending by number.** Use the full number including country code. The helper compares all digits after removing formatting. A missing or mismatching number returns `recipient_unverified`. Only a saved name can offer a confirmation. Show the proposed recipient and number to the user. After explicit approval repeat the same request with the returned `confirmation` object unchanged. A changed name or account-specific conversation path aborts the send. If there is no confirmation object, stop and check the conversation manually.
+
+```json
+{"id":8,"method":"send","params":{"to":"+12125550100","text":"Hello"}}
+{"id":8,"error":{"code":"recipient_unverified","message":"The opened conversation does not show this number. Nothing was sent.","recipient":"Alex","confirmation":{"recipient":"Alex","threadPath":"/web/u/0/conversations/77"}}}
+{"id":9,"method":"send","params":{"to":"+12125550100","text":"Hello","confirmation":{"recipient":"Alex","threadPath":"/web/u/0/conversations/77"}}}
+```
+
+The former `allowContactMatch` flag no longer authorizes a saved name. Update .NET callers to pass `MessagesException.Confirmation` as the third argument to `SendToNumberAsync` after approval. Deploy matching helper and client versions.
 
 ## Limits
 
@@ -122,7 +134,7 @@ Set `CHROME_PATH` if Playwright does not find Chrome. Run the helper with `--dev
 | Test | Result |
 |---|---|
 | Windows PC, signed-in phone | Sign-in, pairing, listing, reading and sending worked. After the second build, reading was much faster and the reply was sent. Pairing survived closing the helper |
-| Page script against a stand-in page in Chrome | 15 tests pass. The stand-in ignores script-made clicks and Enter, as Google Messages does |
+| Page script against a stand-in page in Chrome | 24 tests cover recipient and account changes, delayed delivery and lost click acknowledgements. The stand-in ignores script-made clicks and Enter, as Google Messages does |
 | Client library and the helper's request handling | 20 tests pass |
 | The packaged programs with the real WebView2 Runtime 159, under Wine on Linux | Receive, list, read, send, refusals, pause recovery, sign-out and offline start work against the stand-in page |
 
