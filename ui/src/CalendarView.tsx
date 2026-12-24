@@ -72,6 +72,7 @@ export function CalendarView() {
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [minutesBefore, setMinutesBefore] = useState("10");
+  const [pending, setPending] = useState<{ event: CalendarEvent; reminderMinutes: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,6 +96,7 @@ export function CalendarView() {
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
+    setNote(null);
     try {
       await action();
       setError(null);
@@ -111,9 +113,25 @@ export function CalendarView() {
     });
   }
 
+  async function refreshAfterFailure() {
+    setStatus(null);
+    setNote(null);
+    setEvents([]);
+    const current = await invoke<CalendarStatus>("calendar_status");
+    setStatus(current);
+    if (current.connected) {
+      setNote("The previous Google account is still connected. New events will go to that account.");
+    }
+  }
+
   async function saveClient() {
     await run(async () => {
-      await invoke("save_calendar_client", { clientId, clientSecret });
+      try {
+        await invoke("save_calendar_client", { clientId, clientSecret });
+      } catch (err) {
+        await refreshAfterFailure();
+        throw err;
+      }
       setClientSecret("");
       setNote("Google OAuth client saved in the secret store.");
       await loadStatus();
@@ -123,8 +141,13 @@ export function CalendarView() {
   async function connect() {
     await run(async () => {
       setNote("Finish Google sign-in in the browser, then return here.");
-      const next = await invoke<CalendarStatus>("connect_google_calendar");
-      setStatus(next);
+      try {
+        setStatus(await invoke<CalendarStatus>("connect_google_calendar"));
+      } catch (err) {
+        await refreshAfterFailure();
+        throw err;
+      }
+      setEvents([]);
       setNote("Google Calendar is connected.");
       await loadStatus();
     });
@@ -140,17 +163,35 @@ export function CalendarView() {
 
   async function createEvent() {
     await run(async () => {
-      const created = await invoke<CalendarEvent>("create_calendar_event", {
+      const reminderMinutes = Number(minutesBefore);
+      if (!minutesBefore.trim() || !Number.isInteger(reminderMinutes) || reminderMinutes < 0 || reminderMinutes > 10080) {
+        throw new Error("Enter a whole number of reminder minutes from 0 to 10080.");
+      }
+      const { event, reminderScheduled } = await invoke<{ event: CalendarEvent; reminderScheduled: boolean }>("create_calendar_event", {
         title,
         description,
         start: localInputToRfc3339(start),
         end: localInputToRfc3339(end),
-        reminderMinutes: Number(minutesBefore),
+        reminderMinutes,
       });
-      setNote(`Created “${created.title}”. A local reminder is scheduled.`);
+      if (reminderScheduled) {
+        setNote(`Created “${event.title}”. A local reminder is scheduled.`);
+      } else {
+        setPending({ event, reminderMinutes });
+      }
       setTitle("");
       setDescription("");
       await loadStatus();
+    });
+  }
+
+  async function retryReminder() {
+    if (!pending) return;
+    await run(async () => {
+      await invoke("retry_calendar_reminder", pending);
+      setPending(null);
+      setNote(`Scheduled the reminder for “${pending.event.title}”.`);
+      setReminders(await invoke<CalendarReminder[]>("list_calendar_reminders"));
     });
   }
 
@@ -222,7 +263,7 @@ export function CalendarView() {
           <input
             type="password"
             value={clientSecret}
-            placeholder="Optional with PKCE. Leave empty to keep the saved secret."
+            placeholder="Leave empty to keep the secret for the same client ID."
             onChange={(event) => setClientSecret(event.target.value)}
           />
         </label>
@@ -284,12 +325,20 @@ export function CalendarView() {
         <div className="row">
           <button
             type="button"
-            disabled={busy || !status?.connected || !title.trim() || !start || !end}
+            disabled={busy || !!pending || !status?.connected || !title.trim() || !start || !end}
             onClick={() => void createEvent()}
           >
             Create event and reminder
           </button>
         </div>
+        {pending && (
+          <>
+            <p role="alert">Google created “{pending.event.title}”, but the local reminder could not be saved.
+              Retry before closing the app. This will only save the reminder.</p>
+            <button type="button" disabled={busy} onClick={() => void retryReminder()}>Retry local reminder</button>
+            <button type="button" disabled={busy} onClick={() => setPending(null)}>Continue without reminder</button>
+          </>
+        )}
         {note ? <p className="muted">{note}</p> : null}
         {error ? <p className="error">{error}</p> : null}
       </section>

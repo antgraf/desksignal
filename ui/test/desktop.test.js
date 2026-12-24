@@ -22,6 +22,8 @@ async function desktop(t, options = {}) {
   });
   await page.addInitScript((options) => {
     window.sends = [];
+    window.creates = [];
+    window.retries = [];
     window.helperState = "ready";
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
@@ -30,8 +32,19 @@ async function desktop(t, options = {}) {
             return { helper: { state: window.helperState }, settings: {}, events: [],
               smsStorageWarning: options.warning };
           case "mail_snapshot": return {};
-          case "calendar_status": return { connected: false };
+          case "calendar_status": return { connected: !!options.calendar, hasClient: true };
+          case "connect_google_calendar": throw new Error("No fresh refresh token");
+          case "list_calendar_events": return [];
           case "list_calendar_reminders": return [];
+          case "create_calendar_event":
+            window.creates.push(args);
+            if (options.calendar === "uncertain") {
+              throw new Error("Event creation is unconfirmed. Check Google Calendar before trying again.");
+            }
+            return { event: { ...args, id: "confirmed" }, reminderScheduled: false };
+          case "retry_calendar_reminder":
+            window.retries.push(args);
+            return;
           case "sign_out_messages": window.helperState = "signed_out"; return;
           case "refresh_status": return { state: window.helperState };
           case "list_conversations":
@@ -123,4 +136,51 @@ test("incoming storage failures are visible in the desktop", async t => {
   const warning = "Incoming messages not saved this session: 1. Check Google Messages.";
   const { page } = await desktop(t, { warning });
   assert.equal(await page.getByRole("alert").innerText(), warning);
+});
+
+async function eventForm(t, calendar) {
+  const { page, click } = await desktop(t, { calendar });
+  await page.getByLabel("Title", { exact: true }).fill("Review");
+  await page.getByLabel("Start", { exact: true }).fill("2030-01-03T10:00");
+  await page.getByLabel("End", { exact: true }).fill("2030-01-03T11:00");
+  return {
+    page, click,
+    minutes: page.getByLabel("Local reminder, minutes before"),
+    create: page.getByRole("button", { name: "Create event and reminder" }),
+  };
+}
+
+test("invalid reminders never create an event, local retries reuse the confirmed event", async t => {
+  const { page, click, minutes, create } = await eventForm(t, "partial");
+  for (const invalid of ["", "-1", "1.5", "10081"]) {
+    await minutes.fill(invalid);
+    await create.click();
+    await page.getByText(/whole number of reminder minutes/).waitFor();
+  }
+  assert.equal(await page.evaluate(() => window.creates.length), 0);
+  await minutes.fill("5");
+  await create.click();
+  await page.getByText(/Google created/).waitFor();
+  assert.ok(await create.isDisabled());
+  await minutes.fill("30");
+  await click("Retry local reminder");
+  await page.getByText(/Scheduled the reminder/).waitFor();
+  const [creates, retries] = await page.evaluate(() => [window.creates, window.retries]);
+  assert.equal(creates.length, 1);
+  assert.deepEqual(retries, [{ event: { ...creates[0], id: "confirmed" }, reminderMinutes: 5 }]);
+});
+
+test("an uncertain calendar submission warns before any manual resubmission", async t => {
+  const { page, create } = await eventForm(t, "uncertain");
+  await create.click();
+  await page.getByText(/Check Google Calendar before trying again/).waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.creates.length, window.retries.length]), [1, 0]);
+});
+
+test("failed calendar reconnection identifies the retained account before creating events", async t => {
+  const { page, click } = await desktop(t, { calendar: "connected" });
+  await click("Connect Google Calendar");
+  await page.getByText(/previous Google account is still connected/).waitFor();
+  await page.getByText(/No fresh refresh token/).waitFor();
+  assert.equal(await page.evaluate(() => window.creates.length), 0);
 });

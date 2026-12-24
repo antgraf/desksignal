@@ -41,3 +41,13 @@ This build creates Google Calendar events and local reminders. SMS from the prev
 - `redirect_uri_mismatch` means the OAuth client is not a Desktop app.
 - An unverified-app warning is expected for a personal Desktop client. Continue with the test user you added.
 - If Google does not return a refresh token, disconnect, connect again, and approve access.
+- If reconnecting fails, check the connection notice. A retained connection still writes
+  to the previous account. Changing the client ID requires signing in again.
+
+## Check event recovery
+
+- Enter `-1` reminder minutes. Verify that the app rejects the value before creating anything.
+- If the app reports unconfirmed creation, check Google Calendar before trying again.
+- If Google created the event but the local write failed, **Retry local reminder** saves
+  only the reminder. Verify a single event and reminder. Retry before quitting because the
+  pending reminder is held in memory. **Continue without reminder** dismisses the retry.

@@ -3,9 +3,10 @@
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
-use super::parse_rfc3339;
+use super::{parse_rfc3339, CalendarEvent, CalendarProvider, NewCalendarEvent};
 use crate::error::{Error, Result};
 use crate::ports::Notifier;
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +25,61 @@ pub struct NewReminder {
     pub event_id: String,
     pub title: String,
     pub fire_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarCreation {
+    pub event: CalendarEvent,
+    pub reminder_scheduled: bool,
+}
+
+pub fn create_with_reminder(
+    calendar: &dyn CalendarProvider,
+    db: &Mutex<Connection>,
+    input: NewCalendarEvent,
+    minutes: i64,
+) -> Result<CalendarCreation> {
+    let input = input.validated()?;
+    reminder_fire_at(&input.start, minutes)?;
+    let event = calendar.create_event(&input)?;
+    // The remote write succeeded. Never turn a local error into a failed create.
+    let reminder_scheduled = schedule_event_reminder(db, calendar.id(), &event, minutes).is_ok();
+    Ok(CalendarCreation {
+        event,
+        reminder_scheduled,
+    })
+}
+
+pub fn schedule_event_reminder(
+    db: &Mutex<Connection>,
+    provider: &str,
+    event: &CalendarEvent,
+    minutes: i64,
+) -> Result<()> {
+    let fire_at = reminder_fire_at(&event.start, minutes)?;
+    let mut db = db
+        .lock()
+        .map_err(|_| Error::msg("The database is unavailable."))?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM calendar_reminders WHERE provider = ?1 AND event_id = ?2)",
+        params![provider, event.id],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        insert_reminder(
+            &tx,
+            &NewReminder {
+                provider: provider.into(),
+                event_id: event.id.clone(),
+                title: event.title.clone(),
+                fire_at,
+            },
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 pub fn reminder_fire_at(event_start: &str, minutes_before: i64) -> Result<String> {

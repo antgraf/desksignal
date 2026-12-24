@@ -11,6 +11,7 @@ mod settings;
 mod sms;
 
 pub use calendar::{
+    create_with_reminder, schedule_event_reminder, CalendarCreation,
     clear_tokens, complete_with_code, due_reminders, fire_due_reminders, insert_reminder,
     list_reminders, load_oauth_client, reminder_fire_at, save_oauth_client, stored_refresh_token,
     utc_now_rfc3339, CalendarEvent, CalendarProvider, CalendarReminder, GoogleCalendar,
@@ -19,7 +20,7 @@ pub use calendar::{
 };
 pub use db::open_database;
 pub use error::{Error, Result};
-pub use events::{list_sms_events, record_sms_event, StoredSmsEvent};
+pub use events::{list_sms_events, record_sms_event, SmsStorage, StoredSmsEvent};
 pub use mail::{
     delete_mail_rule, extract_otp, list_mail_messages, list_mail_rules, reapply_mail_rules, save_mail_rule,
     FakeMailConnector, GmailConnector, MailAuth, MailConnector, MailMessage, MailRule, MailRuleAction,

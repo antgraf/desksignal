@@ -1,6 +1,8 @@
 # DeskSignal project review
 
-**Start with APP-1.** A failed conversation switch left Alpha's text on screen while the desktop prepared to send Alpha's draft to Beta. This was reproduced with a simulated helper. No real messages were sent.
+**All eight original P1 findings have implementations and regression tests.** The next step
+is verification on a Windows test machine using the [SMS](../m2-windows-test.md) and
+[Calendar](../m4-windows-test.md) guides. The original evidence below is retained for regression work.
 
 The review covers the [main snapshot](https://github.com/antgraf/desksignal/tree/7dfaeaa5732789442db62325c6cf5e02d2b0c567) and a separate review of [Gmail PR #8](https://github.com/antgraf/desksignal/pull/8) at [f79b9c2](https://github.com/antgraf/desksignal/tree/f79b9c289d973a12635001095d4c4cc911497167). The 30 findings on main include **8 high priority**, 20 medium and 2 low. Gmail findings apply only to that branch. Planned Jev and assistant features have no implementation on this baseline. See the [milestone plan](../desktop-assistant.plan.md) for their scope.
 
@@ -15,17 +17,29 @@ The review covers the [main snapshot](https://github.com/antgraf/desksignal/tree
 | [Windows delivery](release.md) | REL-1 and REL-2 make helper packaging and discovery predictable | Concurrent instances, automated checks, phone soak |
 | [Gmail review and resolution](gmail.md) | Run the live M3 Windows checks | Account isolation, inbox synchronization, authentication and rules |
 
-### Suggested sequence for main
+### Regression checks for the P1 fixes
 
-1. **Prevent misdirected replies.** Start with APP-1 using the mock UI. Fix MSG-2 separately in the page bridge. MSG-3 covers the helper's number-based send and sample client, outside the tray reply flow.
-2. **Preserve uncertainty.** Coordinate MSG-1 and CORE-1 across the [JSON contract](../../sms-web-helper/README.md), bridge, Rust and UI. Prove one click, one request and no automatic retry even when the outcome is lost.
-3. **Prevent silent loss.** Address CORE-2 with the fake helper and a failing SQLite insert. Check MSG-4 before changing event identity in CORE-5.
-4. **Protect calendar writes.** CAL-2 and CAL-1 can proceed independently of SMS. Cover account switches, failure after creation and recovery without another POST.
-5. **Plan remaining changes by area.** Add the automated checks in REL-4 alongside the first regression tests. Coordinate schema changes in CORE-7, CORE-5 and APP-2 with the Gmail inbox tables before assigning migration versions.
+Run these from the repo root with Chrome, Node, .NET 10 and Rust on Windows. Use
+`CHROME_PATH` if Chrome is installed outside its usual location. The tests use synthetic data.
+
+| Command | What it verifies |
+| --- | --- |
+| `npm ci --prefix ui` then `npm test --prefix ui` | APP-1 thread loading, sign-out and delayed reads, CORE-2 warnings, CAL-1 reminder recovery and CAL-2 failed reconnect notice |
+| `npm ci --prefix sms-web-helper/page` then `npm test --prefix sms-web-helper/page` | MSG-1 lost acknowledgement, MSG-2 thread switches and MSG-3 recipient checks |
+| `dotnet test sms-web-helper/DeskSignal.Messages.slnx` | MSG-3 contact confirmation round trip and existing helper contracts |
+| `cargo test --workspace --locked` | CORE-1 uncertain send outcomes, CORE-2 startup and storage errors, CAL-1 partial writes and CAL-2 account changes |
+
+The [helper contract](../../sms-web-helper/README.md) changed for number-based sends.
+Deploy the client and helper together. Avoid automatic resends. Local Calendar reminder
+recovery and SMS failure counts last only for the current run.
+
+The 20 P2 and two P3 records remain open. REL-4 can now build on the desktop tests.
+Check MSG-4 before changing event identity in CORE-5. Coordinate schema changes in
+CORE-7, CORE-5 and APP-2 before assigning migration versions.
 
 ### Taking a record
 
-All records are open at their listed baseline. P1 means high impact such as a wrong recipient, wrong account, duplicate external action or silent loss. P2 means a material reliability, privacy or verification gap. P3 covers lower urgency compatibility and usability issues. Priorities and changes are recommendations. Privacy choices and release scope still need product decisions.
+P1 means high impact such as a wrong recipient, wrong account, duplicate external action or silent loss. P2 means a material reliability, privacy or verification gap. P3 covers lower urgency compatibility and usability issues. Priorities and changes are recommendations. Privacy choices and release scope still need product decisions.
 
 Use the ID to track a fix. Recheck the named function on the latest applicable branch, reproduce with synthetic data, add a regression test, then implement the smallest change that meets the acceptance criteria. Follow [AGENTS.md](../../AGENTS.md). When resolved, link the fixing PR, tested commit and results beside the record. Keep any outstanding manual checks visible.
 
