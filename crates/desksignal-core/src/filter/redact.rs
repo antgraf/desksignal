@@ -76,7 +76,7 @@ fn redact_labeled_codes(text: &str) -> String {
         "your pin",
     ];
     // Short labels need a word boundary so "shipping" is not treated as a PIN.
-    const WORD_LABELS: &[&str] = &["2fa", "pin"];
+    const WORD_LABELS: &[&str] = &["2fa", "pin", "code"];
     let mut current = text.to_string();
     for label in LABELS.iter().chain(WORD_LABELS.iter()) {
         let bounded = WORD_LABELS.contains(label);
@@ -508,6 +508,10 @@ mod tests {
         let shifted = redact_text("12 34 56 78 otpé leftover");
         assert!(!shifted.contains("12 34 56 78"));
         assert!(shifted.contains('é'));
+        assert!(!redact_text("code 482193").contains("482193"));
+        assert!(!redact_text("Google code 482193").contains("482193"));
+        assert!(!redact_text("482193 is the code").contains("482193"));
+        assert!(redact_text("barcode 482193").contains("482193"));
     }
 
     #[test]

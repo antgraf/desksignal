@@ -59,7 +59,8 @@ fn labeled_code(text: &str) -> Option<String> {
         "code:",
         "your code",
     ];
-    const WORD_LABELS: &[&str] = &["2fa", "pin"];
+    // "code" is word-bounded so "passcode" and "barcode" stay unmatched here.
+    const WORD_LABELS: &[&str] = &["2fa", "pin", "code"];
     for label in LABELS.iter().chain(WORD_LABELS.iter()) {
         let bounded = WORD_LABELS.contains(label);
         let mut from = 0;
@@ -229,5 +230,19 @@ mod tests {
         assert_eq!(extract_otp("", "PIN 482193").as_deref(), Some("482193"));
         assert_eq!(extract_otp("", "2FA 482193").as_deref(), Some("482193"));
         assert_eq!(extract_otp("", "shipping 482193"), None);
+        assert_eq!(extract_otp("", "code 482193").as_deref(), Some("482193"));
+        assert_eq!(
+            extract_otp("", "Google code 482193").as_deref(),
+            Some("482193")
+        );
+        assert_eq!(
+            extract_otp("", "confirmation code 482193").as_deref(),
+            Some("482193")
+        );
+        assert_eq!(
+            extract_otp("", "482193 is the code").as_deref(),
+            Some("482193")
+        );
+        assert_eq!(extract_otp("", "barcode 482193"), None);
     }
 }

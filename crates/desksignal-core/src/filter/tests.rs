@@ -369,6 +369,25 @@ fn classifier_survives_a_multibyte_label_window() {
     engine
         .classify_sms(&db, 17, "Alex", "2FA 482193", None, &[])
         .unwrap();
+    engine
+        .classify_sms(&db, 18, "Alex", "code 482193", None, &[])
+        .unwrap();
+    engine
+        .classify_mail(
+            &db,
+            "me@gmail.com",
+            1,
+            19,
+            "Alex <alex@example.test>",
+            "Google code 482193",
+            "confirmation code 482193",
+            None,
+            &[],
+        )
+        .unwrap();
+    engine
+        .classify_sms(&db, 20, "Alex", "482193 is the code", None, &[])
+        .unwrap();
     for call in fake.calls.lock().unwrap().iter() {
         let state = call.to_string();
         assert!(!state.contains("482193"));
