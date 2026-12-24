@@ -1,3 +1,4 @@
+mod filter;
 mod mail;
 mod platform;
 
@@ -7,11 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use desksignal_core::{
     app_data_dir, database_path, fire_due_reminders, insert_reminder, list_reminders,
-    list_sms_events, load_oauth_client, load_settings, record_sms_event, reminder_fire_at,
-    resolve_helper_path, save_oauth_client, save_settings, utc_now_rfc3339, Autostart,
-    CalendarEvent, CalendarProvider, CalendarReminder, Conversation, GoogleCalendar,
-    GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, MailRuntime, NewCalendarEvent,
-    NewReminder, Notifier, SendResult, Settings, SmsMessage, StoredSmsEvent, Tray,
+    list_sms_events, load_oauth_client, load_settings, reminder_fire_at, resolve_helper_path,
+    save_oauth_client, save_settings, triage_sms, utc_now_rfc3339, Autostart, CalendarEvent,
+    CalendarProvider, CalendarReminder, Conversation, FilterEngine, GoogleCalendar, GoogleEndpoints,
+    HelperEvent, HelperSnapshot, HelperSupervisor, MailRuntime, NewCalendarEvent, NewReminder,
+    Notifier, SendResult, Settings, SmsMessage, StoredSmsEvent, Tray,
 };
 use rusqlite::Connection;
 use tauri::menu::{Menu, MenuItem};
@@ -31,9 +32,10 @@ pub(crate) struct AppState {
     tray: TauriTray,
     autostart: TauriAutostart,
     pub(crate) notifier: TauriNotifier,
-    secrets: Arc<KeyringSecrets>,
+    pub(crate) secrets: Arc<KeyringSecrets>,
     calendar: Arc<GoogleCalendar>,
     pub(crate) mail: MailRuntime,
+    pub(crate) filter: FilterEngine,
 }
 
 #[derive(serde::Serialize)]
@@ -370,20 +372,26 @@ fn handle_helper_event(app: &AppHandle, event: HelperEvent) {
     };
     match event {
         HelperEvent::Message(message) => {
-            let stored = state
-                .db
-                .lock()
-                .ok()
-                .and_then(|db| record_sms_event(&db, &message).ok())
-                .unwrap_or(false);
+            let triaged = triage_sms(&state.db, &state.filter, &message).ok().flatten();
+            let _ = state.filter.retry_queue(&state.db);
             let notifications = state
                 .settings
                 .lock()
                 .map(|settings| settings.notifications_enabled)
                 .unwrap_or(false);
-            if stored && notifications {
-                // The notification shows the sender and text. Message text is not written to logs.
-                let _ = state.notifier.notify(&message.from, &message.text);
+            if let Some(event) = triaged {
+                let action = state
+                    .db
+                    .lock()
+                    .ok()
+                    .and_then(|db| desksignal_core::list_sms_events(&db, 50).ok())
+                    .and_then(|events| events.into_iter().find(|row| row.id == event.id))
+                    .map(|row| row.action)
+                    .unwrap_or(event.action);
+                if notifications && action != "silence" {
+                    // The notification shows the sender and text. Message text is not written to logs.
+                    let _ = state.notifier.notify(&message.from, &message.text);
+                }
             }
         }
         HelperEvent::State(_) | HelperEvent::Fatal(_) | HelperEvent::Stopped => {
@@ -475,6 +483,7 @@ pub fn run() {
             let secrets = Arc::new(KeyringSecrets);
             let calendar = GoogleCalendar::new(secrets.clone(), GoogleEndpoints::production())
                 .map_err(|err| err.to_string())?;
+            let filter = FilterEngine::production(secrets.clone());
             let state = AppState {
                 db: Mutex::new(db),
                 settings: settings_handle,
@@ -485,6 +494,7 @@ pub fn run() {
                 secrets: secrets.clone(),
                 calendar: Arc::new(calendar),
                 mail: MailRuntime::new(secrets),
+                filter,
             };
             publish_tray(&state);
             app.manage(state);
@@ -528,7 +538,13 @@ pub fn run() {
             mail::mail_refresh,
             mail::mail_disconnect,
             mail::mail_one_click_rule,
-            mail::mail_delete_rule
+            mail::mail_delete_rule,
+            filter::filter_status,
+            filter::filter_save_gateway_key,
+            filter::filter_clear_gateway_key,
+            filter::sms_list_rules,
+            filter::sms_one_click_rule,
+            filter::sms_delete_rule
         ])
         .build(tauri::generate_context!())
         .expect("DeskSignal failed to start")

@@ -8,6 +8,7 @@ use super::rules::MailRuleAction;
 use super::runtime::MailRuntime;
 
 use crate::db::open_database;
+use crate::filter::{silence_confidently, FakeEvaluator, FilterEngine};
 use crate::ports::{MemoryPorts, SecretStore};
 
 fn otp_raw() -> String {
@@ -381,4 +382,50 @@ fn delayed_fetch_leaves_shared_database_and_snapshot_available() {
         assert!(result.unwrap().unwrap().connected);
         worker.join().unwrap().unwrap();
     });
+}
+
+#[test]
+fn jev_silences_a_rule_miss_and_rules_still_win() {
+    let server = account_server();
+    server.set_messages(vec![
+        FakeImapMessage {
+            uid: 7,
+            raw: otp_raw(),
+        },
+        FakeImapMessage {
+            uid: 8,
+            raw: promo_raw(),
+        },
+    ]);
+    let secrets = Arc::new(MemoryPorts::default());
+    let fake = Arc::new(FakeEvaluator::answering(silence_confidently()));
+    let runtime = account_runtime(secrets.clone(), &server).with_filter(Arc::new(
+        FilterEngine::with_evaluator(secrets, fake.clone()),
+    ));
+    runtime
+        .connect_app_password("me@gmail.com", "app-pass")
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = Mutex::new(open_database(&dir.path().join("desksignal.db")).unwrap());
+    runtime.poll(&db, |_| panic!("baseline")).unwrap();
+    let listed = runtime.snapshot(&db.lock().unwrap()).unwrap().messages;
+    let promo = listed.iter().find(|message| message.uid == 8).unwrap();
+    let otp = listed.iter().find(|message| message.uid == 7).unwrap();
+    assert_eq!(promo.action, "silence");
+    assert_eq!(otp.action, "otp");
+    assert_eq!(otp.otp.as_deref(), Some("482193"));
+    for call in fake.calls.lock().unwrap().iter() {
+        assert!(!call.to_string().contains("482193"));
+    }
+    runtime
+        .add_one_click_rule(
+            &db.lock().unwrap(),
+            "me@gmail.com",
+            "promo@shop.example",
+            MailRuleAction::Notify,
+        )
+        .unwrap();
+    let listed = runtime.snapshot(&db.lock().unwrap()).unwrap().messages;
+    let promo = listed.iter().find(|message| message.uid == 8).unwrap();
+    assert_eq!(promo.action, "notify");
 }
