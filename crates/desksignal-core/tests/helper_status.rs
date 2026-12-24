@@ -80,6 +80,8 @@ fn lists_reads_and_sends_once() {
     assert_eq!(conversations[0].name, "Alex");
     let messages = client.list_messages("42", 10).unwrap();
     assert_eq!(messages[0].text, "hello from the phone");
+    // The fixture always returns conversation 42. Never open its contents as 77.
+    assert!(client.list_messages("77", 10).is_err());
 
     let sent = client.send("42", "On my way").unwrap();
     assert_eq!(sent.status, "sent");
@@ -92,6 +94,55 @@ fn lists_reads_and_sends_once() {
 
     let refused = client.send("42", "refuse").unwrap_err().to_string();
     assert!(refused.contains("not_sent"));
+    client.shutdown();
+}
+
+#[test]
+fn ambiguous_sends_retain_the_requested_conversation_and_never_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("attempts.log");
+    let client = HelperClient::spawn(
+        &fake_helper(),
+        &["--stdio", "--state", "ready", "--send-log", log.to_str().unwrap()],
+    )
+    .unwrap();
+    client.status().unwrap();
+    let cases = ["empty", "internal", "wrong conversation", "silent", "exit"];
+    for text in cases {
+        let result = client.send_with_timeout("77", text, Duration::from_secs(1)).unwrap();
+        assert!(result.is_unknown(), "{text}");
+        assert_eq!(result.conversation_id.as_deref(), Some("77"));
+    }
+    client.shutdown();
+    assert_eq!(std::fs::read_to_string(log).unwrap().lines().collect::<Vec<_>>(), cases);
+    assert!(client.send("77", "stopped").is_err());
+}
+
+#[test]
+fn incoming_event_survives_delayed_consumer_startup() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let client = HelperClient::spawn_with_events(
+        &fake_helper(),
+        &["--stdio", "--emit-message"],
+        move |event| tx.send(event).unwrap(),
+    )
+    .unwrap();
+    // The fake writes its incoming message before replying to status.
+    client.status().unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let dir = tempfile::tempdir().unwrap();
+    let db = Mutex::new(desksignal_core::open_database(&dir.path().join("events.db")).unwrap());
+    let storage = desksignal_core::SmsStorage::default();
+    let mut notifications = 0;
+    for event in rx.try_iter() {
+        if let HelperEvent::Message(message) = event {
+            if storage.store(&db, &message) {
+                notifications += 1;
+            }
+        }
+    }
+    assert_eq!(notifications, 1);
+    assert_eq!(desksignal_core::list_sms_events(&db.lock().unwrap(), 10).unwrap().len(), 1);
     client.shutdown();
 }
 

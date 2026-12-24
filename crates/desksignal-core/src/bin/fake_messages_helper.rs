@@ -93,7 +93,15 @@ fn main() {
                         let _ = writeln!(file, "{text}");
                     }
                 }
-                if text == "unknown" {
+                if text == "exit" {
+                    return;
+                } else if text == "silent" {
+                    continue;
+                } else if text == "empty" {
+                    emit(&mut stdout, &json!({"id": id, "result": {}}));
+                } else if text == "internal" {
+                    emit(&mut stdout, &json!({"id": id, "error": {"code":"internal", "message":"Error"}}));
+                } else if text == "unknown" {
                     emit(
                         &mut stdout,
                         &json!({"id": id, "result": {"status": "unknown", "messageId": null, "kind": null, "conversationId": "42"}}),
