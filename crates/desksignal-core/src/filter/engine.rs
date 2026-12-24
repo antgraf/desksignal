@@ -1,0 +1,266 @@
+use std::sync::{Arc, Mutex};
+
+use rusqlite::Connection;
+use serde::Serialize;
+use serde_json::json;
+
+use super::evaluator::{apply_thresholds, Evaluator};
+use super::gateway::{has_gateway_key, GatewayEvaluator};
+use super::local::LocalClassifier;
+use super::redact::redact_for_classifier;
+use super::sms::{matching_sms_rule, SmsRule};
+use super::store::{
+    cache_key, delete_queued, enqueue_miss, list_queue, lookup_cache, queue_len, set_mail_action,
+    set_sms_action, store_cache,
+};
+use crate::error::Result;
+use crate::mail::{decide, MailRule};
+use crate::ports::SecretStore;
+use crate::settings::load_settings;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilterDecision {
+    pub action: String,
+    pub classified_action: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilterStatus {
+    pub backend: String,
+    pub has_gateway_key: bool,
+    pub local_available: bool,
+    pub queued: u32,
+    pub detail: Option<String>,
+}
+
+pub struct FilterEngine {
+    secrets: Arc<dyn SecretStore>,
+    evaluator: Arc<dyn Evaluator>,
+}
+
+impl FilterEngine {
+    pub fn production(secrets: Arc<dyn SecretStore>) -> Self {
+        Self {
+            evaluator: Arc::new(GatewayEvaluator::new(secrets.clone())),
+            secrets,
+        }
+    }
+
+    pub fn with_evaluator(secrets: Arc<dyn SecretStore>, evaluator: Arc<dyn Evaluator>) -> Self {
+        Self { secrets, evaluator }
+    }
+
+    /// Rules-only engine for hosts that have not wired a classifier yet.
+    pub fn rules_only(secrets: Arc<dyn SecretStore>) -> Self {
+        Self {
+            evaluator: Arc::new(LocalClassifier),
+            secrets,
+        }
+    }
+
+    pub fn classify_mail(
+        &self,
+        db: &Mutex<Connection>,
+        account: &str,
+        validity: u32,
+        uid: u32,
+        sender: &str,
+        subject: &str,
+        body: &str,
+        otp: Option<&str>,
+        rules: &[MailRule],
+    ) -> Result<FilterDecision> {
+        let rule_action = decide(sender, subject, otp, rules);
+        if rules.iter().any(|rule| rule.matches(sender, subject)) {
+            // Keep the pre-rule result so deleting the rule restores OTP or notify.
+            let classified_action = if otp.is_some() { "otp" } else { "notify" };
+            return Ok(FilterDecision {
+                action: rule_action.as_str().to_string(),
+                classified_action: classified_action.into(),
+                source: "rule".into(),
+            });
+        }
+        if otp.is_some() {
+            return Ok(FilterDecision {
+                action: "otp".into(),
+                classified_action: "otp".into(),
+                source: "otp".into(),
+            });
+        }
+        self.classify_miss(
+            db,
+            "mail",
+            &format!("{account}:{validity}:{uid}"),
+            sender,
+            subject,
+            body,
+            "notify",
+        )
+    }
+
+    pub fn classify_sms(
+        &self,
+        db: &Mutex<Connection>,
+        event_id: i64,
+        sender: &str,
+        body: &str,
+        otp: Option<&str>,
+        rules: &[SmsRule],
+    ) -> Result<FilterDecision> {
+        if let Some(rule) = matching_sms_rule(sender, rules) {
+            let classified_action = if otp.is_some() { "otp" } else { "notify" };
+            return Ok(FilterDecision {
+                action: rule.action.as_str().to_string(),
+                classified_action: classified_action.into(),
+                source: "rule".into(),
+            });
+        }
+        if otp.is_some() {
+            return Ok(FilterDecision {
+                action: "otp".into(),
+                classified_action: "otp".into(),
+                source: "otp".into(),
+            });
+        }
+        self.classify_miss(db, "sms", &event_id.to_string(), sender, "", body, "notify")
+    }
+
+    fn classify_miss(
+        &self,
+        db: &Mutex<Connection>,
+        channel: &str,
+        message_key: &str,
+        sender: &str,
+        subject: &str,
+        body: &str,
+        fallback: &str,
+    ) -> Result<FilterDecision> {
+        let redacted = redact_for_classifier(subject, body);
+        let key = cache_key(channel, sender, subject, &redacted);
+        if let Some(action) = lookup_cache(&*db.lock().expect("database lock"), &key)? {
+            return Ok(FilterDecision {
+                action: action.clone(),
+                classified_action: action,
+                source: "cache".into(),
+            });
+        }
+        let backend = {
+            let conn = db.lock().expect("database lock");
+            load_settings(&conn)
+                .map(|settings| settings.classifier_backend)
+                .unwrap_or_else(|_| "cloud".into())
+        };
+        let evaluator: Arc<dyn Evaluator> = if backend == "local" {
+            Arc::new(LocalClassifier)
+        } else {
+            self.evaluator.clone()
+        };
+        let state = json!({
+            "channel": channel,
+            "from": sender,
+            "subject": subject,
+            "text": redacted,
+        });
+        match evaluator.evaluate(&state) {
+            Ok(evaluation) => {
+                let action = apply_thresholds(&evaluation).to_string();
+                let conn = db.lock().expect("database lock");
+                store_cache(&conn, &key, &action)?;
+                Ok(FilterDecision {
+                    action: action.clone(),
+                    classified_action: action,
+                    source: evaluator.kind().to_string(),
+                })
+            }
+            Err(_) => {
+                let conn = db.lock().expect("database lock");
+                enqueue_miss(&conn, channel, message_key, &redacted, fallback)?;
+                Ok(FilterDecision {
+                    action: fallback.to_string(),
+                    classified_action: fallback.to_string(),
+                    source: "fallback".into(),
+                })
+            }
+        }
+    }
+
+    pub fn retry_queue(&self, db: &Mutex<Connection>) -> Result<u32> {
+        let pending = list_queue(&*db.lock().expect("database lock"), 20)?;
+        let mut done = 0;
+        for item in pending {
+            let state = json!({
+                "channel": item.channel,
+                "text": item.redacted_state,
+            });
+            let backend = {
+                let conn = db.lock().expect("database lock");
+                load_settings(&conn)
+                    .map(|settings| settings.classifier_backend)
+                    .unwrap_or_else(|_| "cloud".into())
+            };
+            let evaluator: Arc<dyn Evaluator> = if backend == "local" {
+                Arc::new(LocalClassifier)
+            } else {
+                self.evaluator.clone()
+            };
+            match evaluator.evaluate(&state) {
+                Ok(evaluation) => {
+                    let action = apply_thresholds(&evaluation).to_string();
+                    let conn = db.lock().expect("database lock");
+                    apply_queued_action(&conn, &item.channel, &item.message_key, &action)?;
+                    delete_queued(&conn, item.id)?;
+                    done += 1;
+                }
+                Err(_) => break,
+            }
+        }
+        Ok(done)
+    }
+
+    pub fn status(&self, db: &Connection) -> Result<FilterStatus> {
+        let settings = load_settings(db)?;
+        let has_key = has_gateway_key(self.secrets.as_ref())?;
+        let queued = queue_len(db)?;
+        let detail = if settings.classifier_backend == "local" {
+            Some("The local classifier is not installed. Rule-misses stay on rules and are queued.".into())
+        } else if !has_key {
+            Some("Save an AI Gateway key to classify rule-misses with Jev.".into())
+        } else if queued > 0 {
+            Some(format!("{queued} message(s) waiting for Jev."))
+        } else {
+            None
+        };
+        Ok(FilterStatus {
+            backend: settings.classifier_backend,
+            has_gateway_key: has_key,
+            local_available: false,
+            queued,
+            detail,
+        })
+    }
+}
+
+fn apply_queued_action(
+    conn: &Connection,
+    channel: &str,
+    message_key: &str,
+    action: &str,
+) -> Result<()> {
+    if channel == "sms" {
+        if let Ok(id) = message_key.parse::<i64>() {
+            set_sms_action(conn, id, action, "jev")?;
+        }
+        return Ok(());
+    }
+    let mut parts = message_key.splitn(3, ':');
+    let account = parts.next().unwrap_or("");
+    let validity = parts.next().and_then(|value| value.parse().ok()).unwrap_or(0);
+    let uid = parts.next().and_then(|value| value.parse().ok()).unwrap_or(0);
+    if !account.is_empty() && uid > 0 {
+        set_mail_action(conn, account, validity, uid, action)?;
+    }
+    Ok(())
+}

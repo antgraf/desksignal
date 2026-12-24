@@ -16,16 +16,16 @@ todos:
     status: completed
   - id: m2-sms-helper
     content: "M2 — SMS in the app: sign-in window, receive into the event bus, list and read, send, sign out, show helper state in the tray"
-    status: in_progress
+    status: completed
   - id: m3-gmail
     content: "M3 — Gmail: MailConnector + IMAP XOAUTH2, BYO OAuth wizard, rules, OTP"
-    status: in_progress
+    status: completed
   - id: m4-google-calendar
     content: "M4 — Google Calendar: CalendarProvider + Google impl, local reminders"
-    status: in_progress
+    status: completed
   - id: m5-jev
     content: "M5 — Jev: TypeSafe cloud default via Gateway evaluate; redaction; cache; thresholds; local classifier interface stub"
-    status: pending
+    status: in_progress
   - id: m6-assistant
     content: "M6 — Assistant: OpenAI-compatible default (base URL+key); Ollama option; tools"
     status: pending

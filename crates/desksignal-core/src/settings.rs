@@ -10,6 +10,8 @@ pub struct Settings {
     pub notifications_enabled: bool,
     /// Optional override. Empty means "look beside the app".
     pub helper_path: String,
+    /// `cloud` uses TypeSafe Jev. `local` uses the on-device stub.
+    pub classifier_backend: String,
 }
 
 impl Default for Settings {
@@ -18,6 +20,7 @@ impl Default for Settings {
             launch_at_login: false,
             notifications_enabled: true,
             helper_path: String::new(),
+            classifier_backend: "cloud".into(),
         }
     }
 }
@@ -27,6 +30,10 @@ impl Settings {
         self.helper_path = self.helper_path.trim().to_string();
         if self.helper_path.contains('\0') {
             return Err(Error::msg("The helper path is not valid."));
+        }
+        self.classifier_backend = self.classifier_backend.trim().to_ascii_lowercase();
+        if self.classifier_backend != "cloud" && self.classifier_backend != "local" {
+            return Err(Error::msg("Choose cloud Jev or the local classifier."));
         }
         Ok(self)
     }
@@ -47,6 +54,8 @@ pub fn load_settings(conn: &Connection) -> Result<Settings> {
     settings.notifications_enabled =
         read_bool(conn, "notifications_enabled")?.unwrap_or(settings.notifications_enabled);
     settings.helper_path = read_text(conn, "helper_path")?.unwrap_or_default();
+    settings.classifier_backend =
+        read_text(conn, "classifier_backend")?.unwrap_or_else(|| "cloud".into());
     settings.normalized()
 }
 
@@ -59,6 +68,7 @@ pub fn save_settings(conn: &Connection, settings: &Settings) -> Result<Settings>
         if settings.notifications_enabled { "true" } else { "false" },
     )?;
     write_text(conn, "helper_path", &settings.helper_path)?;
+    write_text(conn, "classifier_backend", &settings.classifier_backend)?;
     Ok(settings)
 }
 
@@ -104,6 +114,7 @@ mod tests {
                 launch_at_login: true,
                 notifications_enabled: false,
                 helper_path: "  C:\\Tools\\desksignal-messages.exe  ".into(),
+                classifier_backend: "cloud".into(),
             },
         )
         .unwrap();

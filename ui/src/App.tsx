@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CalendarView } from "./CalendarView";
+import { FilterView } from "./FilterView";
 import { MailView } from "./MailView";
 
 type Settings = {
   launchAtLogin: boolean;
   notificationsEnabled: boolean;
   helperPath: string;
+  classifierBackend: string;
 };
 
 type HelperSnapshot = {
@@ -25,6 +27,9 @@ type StoredEvent = {
   body: string;
   source: string;
   receivedAt: string;
+  otp: string | null;
+  action: string;
+  filterSource: string;
 };
 
 type Conversation = {
@@ -88,6 +93,8 @@ export function App() {
   const [sendNote, setSendNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notifyNote, setNotifyNote] = useState<string | null>(null);
+  const [smsRules, setSmsRules] = useState<{ id: number; sender: string; action: string }[]>([]);
+  const [copiedSms, setCopiedSms] = useState(false);
 
   const ready = snapshot?.helper.state === "ready";
 
@@ -96,6 +103,11 @@ export function App() {
       const next = await invoke<Snapshot>("get_snapshot");
       setSnapshot(next);
       setDraft((current) => current ?? next.settings);
+      try {
+        setSmsRules(await invoke("sms_list_rules"));
+      } catch {
+        /* SMS rules load with the snapshot. */
+      }
     } catch (err) {
       setError(String(err));
     }
@@ -295,18 +307,98 @@ export function App() {
         {snapshot?.events.length ? (
           <ul className="list">
             {snapshot.events.map((event) => (
-              <li key={event.id}>
+              <li key={event.id} className="incoming">
                 <strong>{event.sender}</strong>
                 <div>{event.body}</div>
-                <span className="muted">{event.receivedAt}</span>
+                <span className="muted">
+                  {event.receivedAt} · {event.action}
+                  {event.filterSource ? ` · ${event.filterSource}` : ""}
+                </span>
+                {event.otp ? (
+                  <div className="row">
+                    <span className="otp">{event.otp}</span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(event.otp!).then(() => {
+                          setCopiedSms(true);
+                          window.setTimeout(() => setCopiedSms(false), 1500);
+                        });
+                      }}
+                    >
+                      Copy code
+                    </button>
+                  </div>
+                ) : null}
+                <div className="row">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await invoke("sms_one_click_rule", { sender: event.sender, action: "silence" });
+                        await load();
+                      })
+                    }
+                  >
+                    Silence sender
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await invoke("sms_one_click_rule", { sender: event.sender, action: "notify" });
+                        await load();
+                      })
+                    }
+                  >
+                    Always notify
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
         ) : (
           <p className="muted">No incoming messages stored yet.</p>
         )}
+        {copiedSms ? <p role="status" className="muted">Code copied.</p> : null}
       </section>
 
+      <section className="card">
+        <h2>SMS rules</h2>
+        {smsRules.length ? (
+          <ul className="list">
+            {smsRules.map((rule) => (
+              <li key={rule.id} className="row">
+                <span>
+                  {rule.action} {rule.sender}
+                </span>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await invoke("sms_delete_rule", { id: rule.id });
+                      await load();
+                    })
+                  }
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">One-click Silence or Always notify on an incoming text adds a rule here.</p>
+        )}
+      </section>
+
+      <FilterView settings={draft} onSettings={setDraft} />
       <MailView />
       <CalendarView />
 
