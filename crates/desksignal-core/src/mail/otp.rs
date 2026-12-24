@@ -59,22 +59,49 @@ fn labeled_code(text: &str) -> Option<String> {
         "code:",
         "your code",
     ];
-    for label in LABELS {
+    const WORD_LABELS: &[&str] = &["2fa", "pin"];
+    for label in LABELS.iter().chain(WORD_LABELS.iter()) {
+        let bounded = WORD_LABELS.contains(label);
         let mut from = 0;
-        while let Some(rel) = lower[from..].find(label) {
-            let at = from + rel + label.len();
+        while from < lower.len() {
+            let start = lower.ceil_char_boundary(from);
+            if start >= lower.len() {
+                break;
+            }
+            let Some(rel) = lower[start..].find(label) else {
+                break;
+            };
+            let label_at = start + rel;
+            let at = label_at + label.len();
+            from = at;
+            if bounded && !word_bounded(&lower, label_at, at) {
+                continue;
+            }
             if let Some(code) = digits_nearby(&text[at..]) {
                 return Some(code);
             }
             // The digits sometimes come before the label: "482193 is your verification code".
-            let before = &text[..from + rel];
+            let before = &text[..label_at];
             if let Some(code) = digits_before(before) {
                 return Some(code);
             }
-            from = at;
         }
     }
     None
+}
+
+fn word_bounded(text: &str, start: usize, end: usize) -> bool {
+    let before_ok = start == 0
+        || !text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric());
+    let after_ok = end >= text.len()
+        || !text[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric());
+    before_ok && after_ok
 }
 
 fn digits_nearby(text: &str) -> Option<String> {
@@ -199,5 +226,8 @@ mod tests {
         );
         assert_eq!(extract_otp("", "PIN is 482193").as_deref(), Some("482193"));
         assert_eq!(extract_otp("", "2FA: 482193").as_deref(), Some("482193"));
+        assert_eq!(extract_otp("", "PIN 482193").as_deref(), Some("482193"));
+        assert_eq!(extract_otp("", "2FA 482193").as_deref(), Some("482193"));
+        assert_eq!(extract_otp("", "shipping 482193"), None);
     }
 }

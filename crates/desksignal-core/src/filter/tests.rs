@@ -347,7 +347,31 @@ fn classifier_survives_a_multibyte_label_window() {
     engine
         .classify_sms(&db, 10, "Alex", "2FA: 482193 tonight", None, &[])
         .unwrap();
+    engine
+        .classify_sms(&db, 14, "12 34 56 78 otpé leftover", "hello", None, &[])
+        .unwrap();
+    engine
+        .classify_mail(
+            &db,
+            "me@gmail.com",
+            1,
+            15,
+            "12 34 56 78 otpé leftover",
+            "hello",
+            "hi",
+            None,
+            &[],
+        )
+        .unwrap();
+    engine
+        .classify_sms(&db, 16, "Alex", "PIN 482193", None, &[])
+        .unwrap();
+    engine
+        .classify_sms(&db, 17, "Alex", "2FA 482193", None, &[])
+        .unwrap();
     for call in fake.calls.lock().unwrap().iter() {
-        assert!(!call.to_string().contains("482193"));
+        let state = call.to_string();
+        assert!(!state.contains("482193"));
+        assert!(!state.contains("12 34 56 78"));
     }
 }

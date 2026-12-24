@@ -75,24 +75,63 @@ fn redact_labeled_codes(text: &str) -> String {
         "your code",
         "your pin",
     ];
+    // Short labels need a word boundary so "shipping" is not treated as a PIN.
+    const WORD_LABELS: &[&str] = &["2fa", "pin"];
     let mut current = text.to_string();
-    for label in LABELS {
-        let mut from = 0;
+    for label in LABELS.iter().chain(WORD_LABELS.iter()) {
+        let bounded = WORD_LABELS.contains(label);
+        let mut seen = 0;
         loop {
-            let haystack = current.to_ascii_lowercase();
-            let Some(rel) = haystack[from..].find(label) else {
+            let Some(label_at) = nth_label(&current, label, bounded, seen) else {
                 break;
             };
-            let at = from + rel + label.len();
+            let at = label_at + label.len();
             current = redact_code_nearby(&current, at);
-            current = redact_code_before(&current, from + rel);
-            from = at.min(current.len());
-            if from >= current.len() {
-                break;
-            }
+            current = redact_code_before(&current, label_at);
+            seen += 1;
         }
     }
     current
+}
+
+fn nth_label(text: &str, label: &str, bounded: bool, n: usize) -> Option<usize> {
+    let haystack = text.to_ascii_lowercase();
+    let mut from = 0;
+    let mut seen = 0;
+    while from <= haystack.len() {
+        let start = haystack.ceil_char_boundary(from.min(haystack.len()));
+        if start >= haystack.len() {
+            return None;
+        }
+        let Some(rel) = haystack[start..].find(label) else {
+            return None;
+        };
+        let at = start + rel;
+        let end = at + label.len();
+        from = end;
+        if bounded && !word_bounded(&haystack, at, end) {
+            continue;
+        }
+        if seen == n {
+            return Some(at);
+        }
+        seen += 1;
+    }
+    None
+}
+
+fn word_bounded(text: &str, start: usize, end: usize) -> bool {
+    let before_ok = start == 0
+        || !text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric());
+    let after_ok = end >= text.len()
+        || !text[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric());
+    before_ok && after_ok
 }
 
 fn is_code_char(ch: char) -> bool {
@@ -208,10 +247,14 @@ fn redact_secret_assignments(text: &str) -> String {
         let mut from = 0;
         loop {
             let lower = current.to_ascii_lowercase();
-            let Some(rel) = lower[from..].find(key) else {
+            let start = lower.ceil_char_boundary(from.min(lower.len()));
+            if start >= lower.len() {
+                break;
+            }
+            let Some(rel) = lower[start..].find(key) else {
                 break;
             };
-            let at = from + rel;
+            let at = start + rel;
             let after = at + key.len();
             let rest = &current[after..];
             let skip = rest
@@ -257,10 +300,14 @@ fn redact_bearer_tokens(text: &str) -> String {
     let mut from = 0;
     loop {
         let lower = current.to_ascii_lowercase();
-        let Some(rel) = lower[from..].find("bearer") else {
+        let start = lower.ceil_char_boundary(from.min(lower.len()));
+        if start >= lower.len() {
+            break;
+        }
+        let Some(rel) = lower[start..].find("bearer") else {
             break;
         };
-        let after_scheme = from + rel + 6;
+        let after_scheme = start + rel + 6;
         let gap = current
             .get(after_scheme..)
             .unwrap_or("")
@@ -456,6 +503,11 @@ mod tests {
         assert!(redacted.contains('é'));
         let tab = redact_text("Authorization: Bearer\tabcdef.ghijk.lmno");
         assert!(!tab.contains("abcdef.ghijk.lmno"));
+        assert!(!redact_text("PIN 482193").contains("482193"));
+        assert!(!redact_text("2FA 482193").contains("482193"));
+        let shifted = redact_text("12 34 56 78 otpé leftover");
+        assert!(!shifted.contains("12 34 56 78"));
+        assert!(shifted.contains('é'));
     }
 
     #[test]
