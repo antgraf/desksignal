@@ -1,3 +1,4 @@
+mod mail;
 mod platform;
 
 use std::path::PathBuf;
@@ -9,8 +10,8 @@ use desksignal_core::{
     list_sms_events, load_oauth_client, load_settings, record_sms_event, reminder_fire_at,
     resolve_helper_path, save_oauth_client, save_settings, utc_now_rfc3339, Autostart,
     CalendarEvent, CalendarProvider, CalendarReminder, Conversation, GoogleCalendar,
-    GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, NewCalendarEvent, NewReminder,
-    Notifier, SendResult, Settings, SmsMessage, StoredSmsEvent, Tray,
+    GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, MailRuntime, NewCalendarEvent,
+    NewReminder, Notifier, SendResult, Settings, SmsMessage, StoredSmsEvent, Tray,
 };
 use rusqlite::Connection;
 use tauri::menu::{Menu, MenuItem};
@@ -23,15 +24,16 @@ use platform::{
     TauriNotifier, TauriTray,
 };
 
-struct AppState {
-    db: Mutex<Connection>,
-    settings: Arc<Mutex<Settings>>,
+pub(crate) struct AppState {
+    pub(crate) db: Mutex<Connection>,
+    pub(crate) settings: Arc<Mutex<Settings>>,
     helper: HelperSupervisor,
     tray: TauriTray,
     autostart: TauriAutostart,
-    notifier: TauriNotifier,
+    pub(crate) notifier: TauriNotifier,
     secrets: Arc<KeyringSecrets>,
     calendar: Arc<GoogleCalendar>,
+    pub(crate) mail: MailRuntime,
 }
 
 #[derive(serde::Serialize)]
@@ -480,12 +482,14 @@ pub fn run() {
                 tray: TauriTray::new(handle.clone()),
                 autostart,
                 notifier: TauriNotifier::new(handle.clone()),
-                secrets,
+                secrets: secrets.clone(),
                 calendar: Arc::new(calendar),
+                mail: MailRuntime::new(secrets),
             };
             publish_tray(&state);
             app.manage(state);
-            start_reminder_loop(handle);
+            start_reminder_loop(handle.clone());
+            mail::start_poll(handle);
 
             if let Some(window) = app.get_webview_window("main") {
                 let window_handle = window.clone();
@@ -516,7 +520,15 @@ pub fn run() {
             disconnect_google_calendar,
             list_calendar_events,
             create_calendar_event,
-            list_calendar_reminders
+            list_calendar_reminders,
+            mail::mail_snapshot,
+            mail::mail_save_client,
+            mail::mail_begin_oauth,
+            mail::mail_connect_app_password,
+            mail::mail_refresh,
+            mail::mail_disconnect,
+            mail::mail_one_click_rule,
+            mail::mail_delete_rule
         ])
         .build(tauri::generate_context!())
         .expect("DeskSignal failed to start")

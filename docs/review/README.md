@@ -13,7 +13,7 @@ The review covers the [main snapshot](https://github.com/antgraf/desksignal/tree
 | [Rust core](core.md) | CORE-1 preserves uncertain sends and CORE-2 prevents silent loss of incoming events | Process supervision, settings, deduplication, status ordering, schema upgrades |
 | [Calendar](calendar.md) | CAL-2 keeps accounts separate and CAL-1 prevents duplicate creation after partial success | Reminder display, delivery failures, desktop responsiveness, browser callbacks |
 | [Windows delivery](release.md) | REL-1 and REL-2 make helper packaging and discovery predictable | Concurrent instances, automated checks, phone soak |
-| [Pending Gmail change](gmail.md) | Check account boundaries before integrating PR #8 | Separate branch only, recheck against its current head |
+| [Gmail review and resolution](gmail.md) | Run the live M3 Windows checks | Account isolation, inbox synchronization, authentication and rules |
 
 ### Suggested sequence for main
 
@@ -21,7 +21,7 @@ The review covers the [main snapshot](https://github.com/antgraf/desksignal/tree
 2. **Preserve uncertainty.** Coordinate MSG-1 and CORE-1 across the [JSON contract](../../sms-web-helper/README.md), bridge, Rust and UI. Prove one click, one request and no automatic retry even when the outcome is lost.
 3. **Prevent silent loss.** Address CORE-2 with the fake helper and a failing SQLite insert. Check MSG-4 before changing event identity in CORE-5.
 4. **Protect calendar writes.** CAL-2 and CAL-1 can proceed independently of SMS. Cover account switches, failure after creation and recovery without another POST.
-5. **Plan remaining changes by area.** Add the automated checks in REL-4 alongside the first regression tests. Coordinate schema changes in CORE-7, CORE-5, APP-2 and pending Gmail work before assigning migration versions.
+5. **Plan remaining changes by area.** Add the automated checks in REL-4 alongside the first regression tests. Coordinate schema changes in CORE-7, CORE-5 and APP-2 with the Gmail inbox tables before assigning migration versions.
 
 ### Taking a record
 

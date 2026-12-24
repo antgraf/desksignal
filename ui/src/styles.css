@@ -145,3 +145,9 @@ button.link {
   border-radius: 0;
   text-decoration: underline;
 }
+
+.otp {
+  font-size: 1.2rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+}

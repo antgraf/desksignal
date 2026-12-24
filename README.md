@@ -14,6 +14,8 @@ The desktop app can sign in to Google Messages, store incoming texts, list and r
 
 The desktop app can also connect Google Calendar, create an event on the primary calendar, and raise a local reminder notification. Calendar tokens stay in the OS secret store.
 
+Gmail connects with a bring-your-own Google OAuth client, or an app password. DeskSignal reads mail over IMAP, applies one-click rules, and copies one-time codes. Tokens stay in the OS secret store. Message bodies are not logged.
+
 The day-long run, including PC sleep and the phone going offline, is postponed until the first prototype is ready.
 
 See:
@@ -25,6 +27,7 @@ See:
 - [`sms-web-helper/`](sms-web-helper/) — the Messages helper, its JSON interface, and how to try it
 - [`docs/m1-windows-test.md`](docs/m1-windows-test.md) — how to try the Windows tray skeleton
 - [`docs/m2-windows-test.md`](docs/m2-windows-test.md) — how to try SMS in the Windows app
+- [`docs/m3-windows-test.md`](docs/m3-windows-test.md) — how to try Gmail, rules, and OTP in the Windows app
 - [`docs/m4-windows-test.md`](docs/m4-windows-test.md) — how to try Google Calendar events and local reminders
 
 ## Desktop app
@@ -39,7 +42,7 @@ npm run build --prefix ui
 npx tauri build
 ```
 
-On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, and calendar create/reminders against a fake Google server. A Windows zip is produced with `scripts/package-m4-win.sh` after the Messages helper has been published. A send that returns `unknown` is not retried.
+On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, and calendar create/reminders against a fake Google server. A Windows zip is produced with `scripts/package-m3-win.sh` after the Messages helper has been published. A send that returns `unknown` is not retried.
 
 ## License
 

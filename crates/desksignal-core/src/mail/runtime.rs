@@ -1,0 +1,331 @@
+use std::sync::{Arc, Mutex};
+
+use rusqlite::Connection;
+use serde::Serialize;
+
+use crate::error::{Error, Result};
+use crate::mail::connector::{GmailConnector, MailAuth, MailConnector, MailMessage};
+use crate::mail::oauth::{
+    clear_mail_auth, clear_mail_secrets, has_refresh_token, stored_app_password, stored_email,
+    validate_app_password, OAuthEndpoints, OauthWizard, PendingOAuth,
+};
+use crate::mail::otp::extract_otp;
+use crate::mail::rfc822::snippet;
+use crate::mail::rules::{decide, MailRule, MailRuleAction};
+use crate::mail::store::{
+    delete_mail_rule, list_mail_messages, list_mail_rules, mail_cursor, reapply_rules,
+    save_mail_rule, set_mail_cursor, upsert_mail_message, StoredMailMessage,
+};
+use crate::ports::SecretStore;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailSnapshot {
+    pub connected: bool,
+    pub has_saved_credentials: bool,
+    pub waiting_for_google: bool,
+    pub email: Option<String>,
+    pub detail: Option<String>,
+    pub messages: Vec<StoredMailMessage>,
+    pub rules: Vec<MailRule>,
+}
+
+#[derive(Default)]
+struct Session {
+    active: Option<(String, u32)>,
+    pending: Option<PendingOAuth>,
+    exchanging: bool,
+    detail: Option<String>,
+}
+
+pub struct MailRuntime {
+    secrets: Arc<dyn SecretStore>,
+    wizard: OauthWizard,
+    // Serialize mailbox I/O and changes of identity. Snapshots and the app
+    // database never wait for this lock, even during a slow OAuth exchange.
+    connector: Mutex<GmailConnector>,
+    session: Mutex<Session>,
+}
+
+impl MailRuntime {
+    pub fn new(secrets: Arc<dyn SecretStore>) -> Self {
+        Self {
+            secrets,
+            wizard: OauthWizard::new(),
+            connector: Mutex::new(GmailConnector::gmail()),
+            session: Mutex::default(),
+        }
+    }
+
+    pub fn with_fakes(
+        secrets: Arc<dyn SecretStore>,
+        imap_host: String,
+        imap_port: u16,
+        endpoints: OAuthEndpoints,
+    ) -> Self {
+        Self {
+            secrets,
+            wizard: OauthWizard::with_endpoints(endpoints),
+            connector: Mutex::new(GmailConnector::at(imap_host, imap_port, false)),
+            session: Mutex::default(),
+        }
+    }
+
+    fn ensure_signed_out(&self) -> Result<()> {
+        if self.waiting_for_google() || self.has_credentials()? {
+            return Err(Error::msg(
+                "Disconnect Gmail before changing sign-in details.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn save_client(&self, email: &str, client_id: &str, client_secret: &str) -> Result<()> {
+        let _guard = self.connector.lock().expect("mail lock");
+        self.ensure_signed_out()?;
+        OauthWizard::save_client(self.secrets.as_ref(), email, client_id, client_secret)
+    }
+
+    pub fn begin_oauth(&self) -> Result<String> {
+        let _guard = self.connector.lock().expect("mail lock");
+        self.ensure_signed_out()?;
+        let pending = self.wizard.begin(self.secrets.as_ref())?;
+        let url = pending.auth_url.clone();
+        let mut session = self.session.lock().expect("session lock");
+        session.pending = Some(pending);
+        session.detail = None;
+        Ok(url)
+    }
+
+    pub fn waiting_for_google(&self) -> bool {
+        self.session.lock().expect("session lock").pending.is_some()
+    }
+
+    pub fn connect_app_password(&self, email: &str, password: &str) -> Result<()> {
+        let mut connector = self.connector.lock().expect("mail lock");
+        self.ensure_signed_out()?;
+        validate_app_password(email, password)?;
+        let user = email.trim().to_string();
+        connector.connect(&MailAuth::Password {
+            user: user.clone(),
+            password: password.trim().to_string(),
+        })?;
+        OauthWizard::save_app_password(self.secrets.as_ref(), email, password)?;
+        self.set_active(user, connector.uid_validity());
+        Ok(())
+    }
+
+    fn set_active(&self, email: String, validity: u32) {
+        let mut session = self.session.lock().expect("session lock");
+        session.active = Some((email, validity));
+        session.exchanging = false;
+        session.detail = None;
+    }
+
+    pub fn disconnect(&self) -> Result<()> {
+        let mut connector = self.connector.lock().expect("mail lock");
+        *self.session.lock().expect("session lock") = Session::default();
+        clear_mail_secrets(self.secrets.as_ref())?;
+        connector.disconnect();
+        Ok(())
+    }
+
+    // Both manual and scheduled refresh deliver each committed page through
+    // the same callback. A later failed page can be retried without skipping
+    // its predecessors' alerts or alerting twice.
+    pub fn poll(&self, db: &Mutex<Connection>, notify: impl Fn(&StoredMailMessage)) -> Result<()> {
+        let mut connector = self.connector.lock().expect("mail lock");
+        let result = self.sync(&mut connector, db, notify);
+        if let Err(err) = &result {
+            let mut session = self.session.lock().expect("session lock");
+            session.active = None;
+            session.exchanging = false;
+            session.detail = Some(err.to_string());
+        }
+        result
+    }
+
+    fn sync(
+        &self,
+        connector: &mut GmailConnector,
+        db: &Mutex<Connection>,
+        notify: impl Fn(&StoredMailMessage),
+    ) -> Result<()> {
+        let authorization = {
+            let mut session = self.session.lock().expect("session lock");
+            if let Some(pending) = session.pending.as_ref() {
+                let Some(result) = pending.try_code() else {
+                    return Ok(());
+                };
+                let pending = session.pending.take().expect("pending authorization");
+                session.exchanging = true;
+                Some((result?, pending))
+            } else {
+                None
+            }
+        };
+        let signing_in = authorization.is_some();
+        if let Some((code, pending)) = authorization {
+            self.wizard.exchange(
+                self.secrets.as_ref(),
+                &code,
+                &pending.redirect_uri,
+                &pending.verifier,
+            )?;
+            if !has_refresh_token(self.secrets.as_ref())? {
+                clear_mail_auth(self.secrets.as_ref())?;
+                return Err(Error::msg(
+                    "Google did not grant offline access. Retry sign-in.",
+                ));
+            }
+        } else if !self.has_credentials()? {
+            return Ok(());
+        }
+
+        let email = stored_email(self.secrets.as_ref())?
+            .ok_or_else(|| Error::msg("Enter the Gmail address first."))?;
+        let auth = self.current_auth(&email)?;
+        if let Err(err) = connector.connect(&auth) {
+            if signing_in {
+                clear_mail_auth(self.secrets.as_ref())?;
+            }
+            return Err(err);
+        }
+        let validity = connector.uid_validity();
+        self.set_active(email.clone(), validity);
+        let mut cursor = mail_cursor(&*db.lock().expect("database lock"), &email, validity)?;
+        const PAGE: usize = 30;
+        loop {
+            let fetched = match cursor {
+                Some(uid) => connector.fetch_page(uid, PAGE)?,
+                None => connector.list_recent(PAGE as u32)?,
+            };
+            let count = fetched.len();
+            if count == 0 && cursor.is_some() {
+                break;
+            }
+            let next = fetched.iter().map(|message| message.uid).max().unwrap_or(0);
+            // Decode and scan potentially large messages outside the SQLite lock.
+            let mut stored: Vec<_> = fetched.into_iter().map(summarize).collect();
+            {
+                let db = db.lock().expect("database lock");
+                let tx = db.unchecked_transaction()?;
+                let rules = list_mail_rules(&tx, &email)?;
+                for row in &mut stored {
+                    row.action = decide(&row.sender, &row.subject, row.otp.as_deref(), &rules)
+                        .as_str()
+                        .to_string();
+                    upsert_mail_message(&tx, &email, validity, row)?;
+                }
+                set_mail_cursor(&tx, &email, validity, next)?;
+                tx.commit()?;
+            }
+            if cursor.is_none() {
+                break; // Silent initial baseline, including an empty inbox.
+            }
+            for message in &stored {
+                if message.action != "silence" {
+                    notify(message);
+                }
+            }
+            cursor = Some(next);
+            if count < PAGE {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn add_one_click_rule(
+        &self,
+        db: &Connection,
+        account: &str,
+        sender: &str,
+        action: MailRuleAction,
+    ) -> Result<MailRule> {
+        let session = self.session.lock().expect("session lock");
+        let validity = session.validity_for(account)?;
+        let rule = MailRule::one_click(sender, action)?;
+        let tx = db.unchecked_transaction()?;
+        let saved = save_mail_rule(&tx, account, &rule)?;
+        reapply_rules(&tx, account, validity)?;
+        tx.commit()?;
+        Ok(saved)
+    }
+
+    pub fn delete_rule(&self, db: &Connection, account: &str, id: i64) -> Result<()> {
+        let session = self.session.lock().expect("session lock");
+        let validity = session.validity_for(account)?;
+        let tx = db.unchecked_transaction()?;
+        delete_mail_rule(&tx, account, id)?;
+        reapply_rules(&tx, account, validity)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn snapshot(&self, db: &Connection) -> Result<MailSnapshot> {
+        let session = self.session.lock().expect("session lock");
+        let (email, messages, rules) = match &session.active {
+            Some((email, validity)) => (
+                Some(email.clone()),
+                list_mail_messages(db, email, *validity, 40)?,
+                list_mail_rules(db, email)?,
+            ),
+            None => (stored_email(self.secrets.as_ref())?, vec![], vec![]),
+        };
+        Ok(MailSnapshot {
+            connected: session.active.is_some(),
+            has_saved_credentials: session.active.is_some() || self.has_credentials()?,
+            waiting_for_google: session.pending.is_some() || session.exchanging,
+            email,
+            detail: session.detail.clone(),
+            messages,
+            rules,
+        })
+    }
+
+    fn has_credentials(&self) -> Result<bool> {
+        Ok(has_refresh_token(self.secrets.as_ref())?
+            || stored_app_password(self.secrets.as_ref())?.is_some())
+    }
+
+    fn current_auth(&self, email: &str) -> Result<MailAuth> {
+        if has_refresh_token(self.secrets.as_ref())? {
+            let token = self.wizard.refresh_if_needed(self.secrets.as_ref())?;
+            return Ok(MailAuth::Xoauth2 {
+                user: email.to_string(),
+                access_token: token,
+            });
+        }
+        if let Some(password) = stored_app_password(self.secrets.as_ref())? {
+            return Ok(MailAuth::Password {
+                user: email.to_string(),
+                password,
+            });
+        }
+        Err(Error::msg("Gmail is not signed in."))
+    }
+}
+
+impl Session {
+    fn validity_for(&self, account: &str) -> Result<u32> {
+        self.active
+            .as_ref()
+            .filter(|(email, _)| email == account)
+            .map(|(_, validity)| *validity)
+            .ok_or_else(|| Error::msg("The Gmail account changed. Refresh the inbox."))
+    }
+}
+
+fn summarize(message: MailMessage) -> StoredMailMessage {
+    let otp = extract_otp(&message.subject, &message.body);
+    StoredMailMessage {
+        uid: message.uid,
+        sender: message.from,
+        subject: message.subject,
+        snippet: snippet(&message.body),
+        otp,
+        action: String::new(),
+        received_at: message.received_at,
+    }
+}

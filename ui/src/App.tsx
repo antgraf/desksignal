@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CalendarView } from "./CalendarView";
+import { MailView } from "./MailView";
 
 type Settings = {
   launchAtLogin: boolean;
@@ -306,6 +307,7 @@ export function App() {
         )}
       </section>
 
+      <MailView />
       <CalendarView />
 
       <section className="card">
