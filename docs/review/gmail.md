@@ -16,7 +16,8 @@ Gmail branch. Use synthetic messages and credentials.
 **Failure.** Store messages with UIDs 7 and 8 and a silence rule for account
 A. Disconnect, then connect B with UID 7. `MailRuntime::disconnect` and
 `snapshot` in `runtime.rs:120–126,171–180` clear credentials but still
-return all stored messages and rules. `ui/src/MailView.tsx:178–249`
+return up to 40 stored messages and the rules without filtering by account.
+`ui/src/MailView.tsx:178–249`
 renders them even while disconnected, including copyable codes.
 `store.rs:20–47,67–78` uses only UID for identity and global rules.
 B overwrites A's UID 7, retains A's UID 8 and inherits A's rule.
