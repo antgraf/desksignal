@@ -18,6 +18,7 @@ The day-long run, including PC sleep and the phone going offline, is postponed u
 
 See:
 
+- [Project review and follow-up work](docs/review/README.md) — prioritized findings, evidence, and acceptance tests
 - [`docs/concept-and-plan.md`](docs/concept-and-plan.md) — product concept and phased plan
 - [`docs/desktop-assistant.plan.md`](docs/desktop-assistant.plan.md) — implementation plan
 - [`docs/s0-sms-spike-report.md`](docs/s0-sms-spike-report.md) — SMS gate result
