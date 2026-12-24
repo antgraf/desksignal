@@ -11,21 +11,26 @@ pub fn redact_for_classifier(subject: &str, body: &str) -> String {
     } else {
         format!("{subject}\n{body}")
     };
-    let mut text = redact_google_codes(&combined);
-    text = redact_labeled_codes(&text);
-    text = redact_secret_assignments(&text);
-    text = redact_bearer_tokens(&text);
-    text = redact_long_tokens(&text);
-    if let Some(code) = crate::mail::extract_otp(subject, body) {
-        text = replace_standalone(&text, &code);
+    redact_text(&combined)
+}
+
+pub fn redact_text(text: &str) -> String {
+    let mut current = redact_google_codes(text);
+    current = redact_labeled_codes(&current);
+    current = redact_secret_assignments(&current);
+    current = redact_bearer_tokens(&current);
+    current = redact_long_tokens(&current);
+    if let Some(code) = crate::mail::extract_otp("", text) {
+        current = replace_standalone(&current, &code);
+        current = replace_digit_code(&current, &code);
     }
-    text
+    current
 }
 
 fn redact_google_codes(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
-    let mut out = String::with_capacity(text.len());
     let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
         if i + 8 <= text.len()
@@ -40,8 +45,9 @@ fn redact_google_codes(text: &str) -> String {
             i += 8;
             continue;
         }
-        out.push(text[i..].chars().next().unwrap());
-        i += text[i..].chars().next().unwrap().len_utf8();
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -55,88 +61,126 @@ fn redact_labeled_codes(text: &str) -> String {
         "security code",
         "login code",
         "passcode",
+        "2fa code",
+        "your 2fa",
+        "2fa is",
+        "two-factor",
+        "pin code",
+        "pin:",
         "otp",
         "code is",
         "code:",
         "your code",
+        "your pin",
     ];
     let mut current = text.to_string();
-    let lower = current.to_ascii_lowercase();
     for label in LABELS {
         let mut from = 0;
-        let haystack = current.to_ascii_lowercase();
-        while let Some(rel) = haystack[from..].find(label) {
+        loop {
+            let haystack = current.to_ascii_lowercase();
+            let Some(rel) = haystack[from..].find(label) else {
+                break;
+            };
             let at = from + rel + label.len();
-            current = redact_digits_nearby(&current, at);
-            let before_end = from + rel;
-            current = redact_digits_before(&current, before_end);
+            current = redact_code_nearby(&current, at);
+            current = redact_code_before(&current, from + rel);
             from = at.min(current.len());
             if from >= current.len() {
                 break;
             }
         }
-        let _ = lower;
     }
     current
 }
 
-fn redact_digits_nearby(text: &str, start: usize) -> String {
-    if start >= text.len() {
-        return text.to_string();
-    }
-    let window_end = (start + 40).min(text.len());
-    let window = &text[start..window_end];
-    let mut digits = String::new();
-    let mut digit_at = None;
-    for (offset, ch) in window.char_indices() {
+fn is_code_char(ch: char) -> bool {
+    ch.is_ascii_digit() || ch == '-' || ch == ' '
+}
+
+fn collect_code(text: &str) -> Option<(usize, usize)> {
+    let mut start = None;
+    let mut digits = 0;
+    let mut end = 0;
+    for (offset, ch) in text.char_indices() {
         if ch.is_ascii_digit() {
-            if digit_at.is_none() {
-                digit_at = Some(start + offset);
+            if start.is_none() {
+                start = Some(offset);
             }
-            digits.push(ch);
-            if digits.len() > 8 {
-                return text.to_string();
+            digits += 1;
+            end = offset + ch.len_utf8();
+            if digits > 8 {
+                return None;
             }
-        } else if digits.is_empty() {
-            continue;
+        } else if start.is_none() {
+            if ch.is_ascii_alphabetic() {
+                return None;
+            }
+        } else if is_code_char(ch) {
+            end = offset + ch.len_utf8();
         } else {
             break;
         }
     }
-    if (4..=8).contains(&digits.len()) {
-        if let Some(at) = digit_at {
-            return replace_range(text, at, at + digits.len());
-        }
+    if (4..=8).contains(&digits) {
+        start.map(|at| (at, end))
+    } else {
+        None
     }
-    text.to_string()
 }
 
-fn redact_digits_before(text: &str, end: usize) -> String {
-    let start = end.saturating_sub(48);
-    let window = &text[start..end];
-    let mut last = None;
-    let mut current = String::new();
-    let mut current_at = 0;
-    for (offset, ch) in window.char_indices() {
-        if ch.is_ascii_digit() {
-            if current.is_empty() {
-                current_at = start + offset;
-            }
-            current.push(ch);
-        } else {
-            if (4..=8).contains(&current.len()) {
-                last = Some((current_at, current.len()));
-            }
-            current.clear();
-        }
+fn redact_code_nearby(text: &str, start: usize) -> String {
+    if start >= text.len() {
+        return text.to_string();
     }
-    if (4..=8).contains(&current.len()) {
-        last = Some((current_at, current.len()));
-    }
-    if let Some((at, len)) = last {
-        replace_range(text, at, at + len)
+    let window_end = (start + 48).min(text.len());
+    if let Some((rel_at, rel_end)) = collect_code(&text[start..window_end]) {
+        replace_range(text, start + rel_at, start + rel_end)
     } else {
         text.to_string()
+    }
+}
+
+fn redact_code_before(text: &str, end: usize) -> String {
+    let start = end.saturating_sub(48);
+    let window = &text[start..end];
+    if let Some((rel_at, rel_end)) = collect_code_from_end(window) {
+        replace_range(text, start + rel_at, start + rel_end)
+    } else {
+        text.to_string()
+    }
+}
+
+fn collect_code_from_end(window: &str) -> Option<(usize, usize)> {
+    let mut digits = 0;
+    let mut start = window.len();
+    let mut end = window.len();
+    let mut seen = false;
+    for (offset, ch) in window.char_indices().rev() {
+        if ch.is_ascii_digit() {
+            digits += 1;
+            start = offset;
+            if !seen {
+                end = offset + ch.len_utf8();
+                seen = true;
+            }
+            if digits > 8 {
+                return None;
+            }
+        } else if !seen {
+            if ch.is_whitespace() || ch == ':' || ch == '-' {
+                continue;
+            }
+            return None;
+        } else if ch == '-' || ch == ' ' {
+            start = offset;
+        } else {
+            break;
+        }
+    }
+    if (4..=8).contains(&digits) {
+        Some((start, end))
+    } else {
+        None
     }
 }
 
@@ -153,11 +197,13 @@ fn redact_secret_assignments(text: &str) -> String {
     ];
     let mut current = text.to_string();
     for key in KEYS {
+        let mut from = 0;
         loop {
             let lower = current.to_ascii_lowercase();
-            let Some(at) = lower.find(key) else {
+            let Some(rel) = lower[from..].find(key) else {
                 break;
             };
+            let at = from + rel;
             let after = at + key.len();
             let rest = &current[after..];
             let skip = rest
@@ -165,48 +211,49 @@ fn redact_secret_assignments(text: &str) -> String {
                 .take_while(|ch| ch.is_whitespace() || *ch == ':' || *ch == '=' || *ch == '"')
                 .map(char::len_utf8)
                 .sum::<usize>();
-            let value_at = after + skip;
+            let mut value_at = after + skip;
             if value_at >= current.len() {
                 break;
+            }
+            // Authorization: Bearer <token> should drop the scheme and the secret.
+            if current[value_at..]
+                .to_ascii_lowercase()
+                .starts_with("bearer ")
+            {
+                value_at += 7;
             }
             let value_len = current[value_at..]
                 .chars()
                 .take_while(|ch| !ch.is_whitespace() && *ch != '"' && *ch != '\'')
                 .map(char::len_utf8)
                 .sum::<usize>();
-            if value_len < 4 {
-                // Avoid infinite loops on short leftovers.
-                let next = after.max(at + 1);
-                if next >= current.len() {
-                    break;
-                }
-                // Search again after this key occurrence by temporarily masking it.
-                current.replace_range(at..after, &"*".repeat(key.len()));
+            from = after;
+            if value_len == 0 || current[value_at..].starts_with(REDACTED) {
                 continue;
             }
             current = replace_range(&current, value_at, value_at + value_len);
-            current.replace_range(at..after, &"*".repeat(key.len()));
         }
-        current = current.replace(&"*".repeat(key.len()), key);
     }
     current
 }
 
 fn redact_bearer_tokens(text: &str) -> String {
     let mut current = text.to_string();
+    let mut from = 0;
     loop {
         let lower = current.to_ascii_lowercase();
-        let Some(at) = lower.find("bearer ") else {
+        let Some(rel) = lower[from..].find("bearer ") else {
             break;
         };
-        let value_at = at + 7;
+        let value_at = from + rel + 7;
         let value_len = current[value_at..]
             .chars()
             .take_while(|ch| !ch.is_whitespace())
             .map(char::len_utf8)
             .sum::<usize>();
-        if value_len == 0 {
-            break;
+        from = value_at;
+        if value_len == 0 || current[value_at..].starts_with(REDACTED) {
+            continue;
         }
         current = replace_range(&current, value_at, value_at + value_len);
     }
@@ -217,7 +264,7 @@ fn redact_long_tokens(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut token = String::new();
     for ch in text.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
             token.push(ch);
         } else {
             flush_token(&mut out, &mut token);
@@ -229,12 +276,64 @@ fn redact_long_tokens(text: &str) -> String {
 }
 
 fn flush_token(out: &mut String, token: &mut String) {
-    if token.len() >= 24 && token.chars().any(|ch| ch.is_ascii_digit()) {
+    if token == REDACTED {
+        out.push_str(token);
+    } else if token.len() >= 24 && token.chars().any(|ch| ch.is_ascii_digit()) {
         out.push_str(REDACTED);
     } else {
         out.push_str(token);
     }
     token.clear();
+}
+
+fn replace_digit_code(text: &str, digits: &str) -> String {
+    if digits.is_empty() {
+        return text.to_string();
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].1.is_ascii_digit()
+            && (i == 0 || !chars[i - 1].1.is_ascii_alphanumeric())
+        {
+            let mut collected = String::new();
+            let mut j = i;
+            while j < chars.len() {
+                let ch = chars[j].1;
+                if ch.is_ascii_digit() {
+                    collected.push(ch);
+                    j += 1;
+                } else if (ch == '-' || ch == ' ')
+                    && !collected.is_empty()
+                    && j + 1 < chars.len()
+                    && chars[j + 1].1.is_ascii_digit()
+                {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            let end_ok = j >= chars.len() || !chars[j].1.is_ascii_alphanumeric();
+            if collected == digits && end_ok {
+                let start = chars[i].0;
+                let end = if j < chars.len() {
+                    chars[j].0
+                } else {
+                    text.len()
+                };
+                spans.push((start, end));
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    let mut out = text.to_string();
+    for (start, end) in spans.into_iter().rev() {
+        out = replace_range(&out, start, end);
+    }
+    out
 }
 
 fn replace_standalone(text: &str, needle: &str) -> String {
@@ -278,6 +377,7 @@ fn replace_range(text: &str, start: usize, end: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn strips_a_labeled_verification_code() {
@@ -296,6 +396,32 @@ mod tests {
     fn strips_a_password_assignment() {
         let redacted = redact_for_classifier("", "password: hunter2-secret");
         assert!(!redacted.to_ascii_lowercase().contains("hunter2-secret"));
+    }
+
+    #[test]
+    fn strips_authorization_bearer_without_hanging() {
+        let started = Instant::now();
+        let redacted = redact_text("Authorization: Bearer abcdef.ghijk.lmno");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(!redacted.contains("abcdef.ghijk.lmno"));
+        let started = Instant::now();
+        let redacted = redact_text("Bearer abcdef.ghijk.lmno");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(!redacted.contains("abcdef.ghijk.lmno"));
+    }
+
+    #[test]
+    fn strips_a_hyphenated_pin() {
+        let redacted = redact_text("Your PIN code is 12-3456");
+        assert!(!redacted.contains("12-3456"));
+        assert!(!redacted.contains("123456"));
+        let spaced = redact_text("Your verification code is 482 193");
+        assert!(!spaced.contains("482 193"));
+        assert!(!spaced.contains("482193"));
+        let pin = redact_text("Your PIN\nUse 482193 to continue");
+        assert!(!pin.contains("482193"));
+        let two_fa = redact_text("Your 2FA is 482193");
+        assert!(!two_fa.contains("482193"));
     }
 
     #[test]

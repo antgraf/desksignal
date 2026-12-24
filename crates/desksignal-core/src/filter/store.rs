@@ -12,6 +12,7 @@ pub struct QueuedMiss {
     pub redacted_state: String,
     #[allow(dead_code)]
     pub fallback_action: String,
+    pub cache_key: String,
 }
 
 pub fn cache_key(channel: &str, sender: &str, subject: &str, redacted: &str) -> String {
@@ -52,21 +53,23 @@ pub fn enqueue_miss(
     message_key: &str,
     redacted_state: &str,
     fallback_action: &str,
+    cache_key: &str,
 ) -> Result<()> {
     conn.execute(
-        "INSERT INTO classifier_queue (channel, message_key, redacted_state, fallback_action, queued_at)
-         VALUES (?1, ?2, ?3, ?4, datetime('now'))
+        "INSERT INTO classifier_queue (channel, message_key, redacted_state, fallback_action, cache_key, queued_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))
          ON CONFLICT(channel, message_key) DO UPDATE SET
             redacted_state = excluded.redacted_state,
-            fallback_action = excluded.fallback_action",
-        params![channel, message_key, redacted_state, fallback_action],
+            fallback_action = excluded.fallback_action,
+            cache_key = excluded.cache_key",
+        params![channel, message_key, redacted_state, fallback_action, cache_key],
     )?;
     Ok(())
 }
 
 pub fn list_queue(conn: &Connection, limit: u32) -> Result<Vec<QueuedMiss>> {
     let mut stmt = conn.prepare(
-        "SELECT id, channel, message_key, redacted_state, fallback_action
+        "SELECT id, channel, message_key, redacted_state, fallback_action, cache_key
          FROM classifier_queue ORDER BY id LIMIT ?1",
     )?;
     let rows = stmt.query_map([limit], |row| {
@@ -76,6 +79,7 @@ pub fn list_queue(conn: &Connection, limit: u32) -> Result<Vec<QueuedMiss>> {
             message_key: row.get(2)?,
             redacted_state: row.get(3)?,
             fallback_action: row.get(4)?,
+            cache_key: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
         })
     })?;
     let mut items = Vec::new();

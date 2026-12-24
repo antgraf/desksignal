@@ -7,7 +7,7 @@ use serde_json::json;
 use super::evaluator::{apply_thresholds, Evaluator};
 use super::gateway::{has_gateway_key, GatewayEvaluator};
 use super::local::LocalClassifier;
-use super::redact::redact_for_classifier;
+use super::redact::{redact_for_classifier, redact_text};
 use super::sms::{matching_sms_rule, SmsRule};
 use super::store::{
     cache_key, delete_queued, enqueue_miss, list_queue, lookup_cache, queue_len, set_mail_action,
@@ -160,8 +160,8 @@ impl FilterEngine {
         };
         let state = json!({
             "channel": channel,
-            "from": sender,
-            "subject": subject,
+            "from": redact_text(sender),
+            "subject": redact_text(subject),
             "text": redacted,
         });
         match evaluator.evaluate(&state) {
@@ -177,7 +177,7 @@ impl FilterEngine {
             }
             Err(_) => {
                 let conn = db.lock().expect("database lock");
-                enqueue_miss(&conn, channel, message_key, &redacted, fallback)?;
+                enqueue_miss(&conn, channel, message_key, &redacted, fallback, &key)?;
                 Ok(FilterDecision {
                     action: fallback.to_string(),
                     classified_action: fallback.to_string(),
@@ -211,6 +211,9 @@ impl FilterEngine {
                     let action = apply_thresholds(&evaluation).to_string();
                     let conn = db.lock().expect("database lock");
                     apply_queued_action(&conn, &item.channel, &item.message_key, &action)?;
+                    if !item.cache_key.is_empty() {
+                        store_cache(&conn, &item.cache_key, &action)?;
+                    }
                     delete_queued(&conn, item.id)?;
                     done += 1;
                 }

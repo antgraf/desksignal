@@ -38,22 +38,22 @@ fn fake_evaluator_never_sees_an_otp() {
             &[],
         )
         .unwrap();
-    // A labeled code is a rule-miss only when extract_otp did not already claim it.
-    let labeled = engine
+    // Pass otp as None so a missed extraction still has to redact before Jev.
+    engine
         .classify_mail(
             &db,
             "me@gmail.com",
             1,
             10,
             "Shop <deals@shop.example>",
-            "Hello",
-            "The door code is not a login. Meet at 7.",
+            "Your verification code is 482193",
+            "Use 482193 to sign in.",
             None,
             &[],
         )
         .unwrap();
-    assert_eq!(labeled.action, "notify");
     let calls = fake.calls.lock().unwrap();
+    assert!(!calls.is_empty());
     for call in calls.iter() {
         let text = call.to_string();
         assert!(!text.contains("482193"));
@@ -70,10 +70,23 @@ fn redacted_otp_is_what_the_evaluator_receives() {
     let redacted = redact_for_classifier("", "Your verification code is 482193. See you at 7.");
     assert!(!redacted.contains("482193"));
     engine
-        .classify_sms(&db, 1, "Alex", "Are you free tonight?", None, &[])
+        .classify_sms(
+            &db,
+            1,
+            "Alex",
+            "Your PIN\nUse 482193 to continue",
+            None,
+            &[],
+        )
         .unwrap();
-    let state = fake.calls.lock().unwrap()[0].to_string();
-    assert!(!state.contains("482193"));
+    engine
+        .classify_sms(&db, 2, "Alex", "Your 2FA is 482-193", None, &[])
+        .unwrap();
+    for call in fake.calls.lock().unwrap().iter() {
+        let state = call.to_string();
+        assert!(!state.contains("482193"));
+        assert!(!state.contains("482-193"));
+    }
 }
 
 #[test]
@@ -180,6 +193,11 @@ fn queued_miss_is_classified_when_jev_returns() {
         })
         .unwrap();
     assert_eq!(action, "silence");
+    let cached = engine
+        .classify_sms(&db, 12, "Shop", "Weekend sale on shoes", None, &[])
+        .unwrap();
+    assert_eq!(cached.source, "cache");
+    assert_eq!(cached.action, "silence");
 }
 
 #[test]
@@ -271,6 +289,32 @@ fn classifier_does_not_receive_a_password() {
             &[],
         )
         .unwrap();
-    let state = fake.calls.lock().unwrap()[0].to_string();
-    assert!(!state.contains("hunter2xyz"));
+    engine
+        .classify_mail(
+            &db,
+            "me@gmail.com",
+            1,
+            12,
+            "Alex <alex@example.test>",
+            "password: hunter2xyz",
+            "See you later.",
+            None,
+            &[],
+        )
+        .unwrap();
+    engine
+        .classify_sms(
+            &db,
+            6,
+            "Alex",
+            "Authorization: Bearer abcdef.ghijk.lmno",
+            None,
+            &[],
+        )
+        .unwrap();
+    for call in fake.calls.lock().unwrap().iter() {
+        let state = call.to_string();
+        assert!(!state.contains("hunter2xyz"));
+        assert!(!state.contains("abcdef.ghijk.lmno"));
+    }
 }

@@ -45,6 +45,13 @@ fn labeled_code(text: &str) -> Option<String> {
         "security code",
         "login code",
         "passcode",
+        "2fa code",
+        "your 2fa",
+        "2fa is",
+        "two-factor",
+        "pin code",
+        "your pin",
+        "pin:",
         "otp",
         "code is",
         "code:",
@@ -69,28 +76,25 @@ fn labeled_code(text: &str) -> Option<String> {
 }
 
 fn digits_nearby(text: &str) -> Option<String> {
-    let mut seen_sep = false;
-    let mut digits = String::new();
-    for ch in text.chars().take(32) {
-        if ch.is_ascii_digit() {
-            digits.push(ch);
+    // Skip a short lead-in such as "Use " so a code on the next line still counts.
+    let window: String = text.chars().take(48).collect();
+    let chars: Vec<char> = window.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let (digits, next) = take_digit_group(&chars, i);
             if digits.len() > 8 {
                 return None;
             }
-        } else if digits.is_empty() {
-            if ch.is_ascii_alphabetic() && seen_sep {
-                return None;
+            if (4..=8).contains(&digits.len()) {
+                return Some(digits);
             }
-            seen_sep = true;
+            i = next.max(i + 1);
         } else {
-            break;
+            i += 1;
         }
     }
-    if (4..=8).contains(&digits.len()) {
-        Some(digits)
-    } else {
-        None
-    }
+    None
 }
 
 fn digits_before(text: &str) -> Option<String> {
@@ -102,22 +106,42 @@ fn digits_before(text: &str) -> Option<String> {
         .chars()
         .rev()
         .collect();
+    let chars: Vec<char> = window.chars().collect();
     let mut last = None;
-    let mut current = String::new();
-    for ch in window.chars() {
-        if ch.is_ascii_digit() {
-            current.push(ch);
-        } else {
-            if (4..=8).contains(&current.len()) {
-                last = Some(current.clone());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let (digits, next) = take_digit_group(&chars, i);
+            if (4..=8).contains(&digits.len()) {
+                last = Some(digits);
             }
-            current.clear();
+            i = next.max(i + 1);
+        } else {
+            i += 1;
         }
     }
-    if (4..=8).contains(&current.len()) {
-        last = Some(current);
-    }
     last
+}
+
+fn take_digit_group(chars: &[char], start: usize) -> (String, usize) {
+    let mut digits = String::new();
+    let mut i = start;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            i += 1;
+        } else if (ch == '-' || ch == ' ')
+            && !digits.is_empty()
+            && i + 1 < chars.len()
+            && chars[i + 1].is_ascii_digit()
+        {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    (digits, i)
 }
 
 #[cfg(test)]
@@ -151,5 +175,25 @@ mod tests {
     #[test]
     fn ignores_a_year_without_a_code_label() {
         assert_eq!(extract_otp("Sale ends 2026", "Thanks for shopping"), None);
+    }
+
+    #[test]
+    fn reads_pin_and_spaced_codes() {
+        assert_eq!(
+            extract_otp("", "Your PIN\nUse 482193 to continue").as_deref(),
+            Some("482193")
+        );
+        assert_eq!(
+            extract_otp("", "Your 2FA is 482193").as_deref(),
+            Some("482193")
+        );
+        assert_eq!(
+            extract_otp("", "Your verification code is 482-193").as_deref(),
+            Some("482193")
+        );
+        assert_eq!(
+            extract_otp("", "Your verification code is 482 193").as_deref(),
+            Some("482193")
+        );
     }
 }

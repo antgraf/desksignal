@@ -380,7 +380,15 @@ fn handle_helper_event(app: &AppHandle, event: HelperEvent) {
                 .map(|settings| settings.notifications_enabled)
                 .unwrap_or(false);
             if let Some(event) = triaged {
-                if notifications && event.action != "silence" {
+                let action = state
+                    .db
+                    .lock()
+                    .ok()
+                    .and_then(|db| desksignal_core::list_sms_events(&db, 50).ok())
+                    .and_then(|events| events.into_iter().find(|row| row.id == event.id))
+                    .map(|row| row.action)
+                    .unwrap_or(event.action);
+                if notifications && action != "silence" {
                     // The notification shows the sender and text. Message text is not written to logs.
                     let _ = state.notifier.notify(&message.from, &message.text);
                 }

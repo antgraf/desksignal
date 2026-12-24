@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS classifier_queue (
     message_key TEXT NOT NULL,
     redacted_state TEXT NOT NULL,
     fallback_action TEXT NOT NULL,
+    cache_key TEXT NOT NULL DEFAULT '',
     queued_at TEXT NOT NULL,
     UNIQUE(channel, message_key)
 );
@@ -144,6 +145,8 @@ pub fn open_database(path: &Path) -> Result<Connection> {
             [],
         )?;
     }
+    // Builds that already recorded schema 4 may still lack the queue cache key.
+    add_column(&conn, "classifier_queue", "cache_key", "TEXT NOT NULL DEFAULT ''")?;
     Ok(conn)
 }
 
@@ -170,10 +173,12 @@ fn migrate_v4(conn: &Connection) -> Result<()> {
             message_key TEXT NOT NULL,
             redacted_state TEXT NOT NULL,
             fallback_action TEXT NOT NULL,
+            cache_key TEXT NOT NULL DEFAULT '',
             queued_at TEXT NOT NULL,
             UNIQUE(channel, message_key)
         );",
     )?;
+    add_column(conn, "classifier_queue", "cache_key", "TEXT NOT NULL DEFAULT ''")?;
     Ok(())
 }
 
