@@ -4,6 +4,12 @@ Open findings on `7dfaeaa`. Paths start at the repository root. For UI regressio
 
 ## APP-1 · P1 · A failed thread switch can send a draft to the wrong person
 
+**Implemented.** The composer now belongs to a successfully loaded conversation. Switching
+clears it immediately. Sign-out and loss of ready status invalidate outstanding reads.
+All four APP-1 cases in `ui/test/desktop.test.js` failed on the previous build and passed
+after the change. Run `npm ci --prefix ui` and `npm test --prefix ui` with Chrome.
+The tests use mocked desktop commands. Live device checks remain in [M2](../m2-windows-test.md).
+
 **Reproduced in Chrome.** Return a ready helper and two conversations, Alpha and Beta. Open Alpha, type “Alpha draft”, then reject Beta's `list_messages` with a timeout. Alpha's messages remain visible. Clicking Send passed `{conversationId: "Beta", text: "Alpha draft"}` to the fake `send_reply`. In `ui/src/App.tsx:140–182,265–289`, selection changes before the read succeeds. The draft is shared even on successful switches and survives sign-out. The command at `src-tauri/src/lib.rs:158–168` trusts the supplied ID.
 
 **Proposed change.** Track the loaded thread, messages, draft and send outcome together. Clear or isolate drafts on switch. Disable sending until the selected thread loads successfully, show its recipient beside the composer and reset sensitive state on session loss.
