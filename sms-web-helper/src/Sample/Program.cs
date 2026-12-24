@@ -71,11 +71,11 @@ async Task RunAsync(string[] parts)
                 Console.WriteLine($"{i + 1,3} {(conversations[i].Unread ? "*" : " ")} {conversations[i].Name}: {conversations[i].Snippet}");
             break;
         case ["read", var n] when Pick(n) is { } conversation:
-            foreach (var m in await helper.ListMessagesAsync(conversation.ConversationId))
+            foreach (var m in await helper.ListMessagesAsync(conversation.ConversationId, accountPath: conversation.AccountPath))
                 Console.WriteLine($"{(m.Outgoing ? "  me" : "them")} [{m.Kind ?? "?"}{(m.Status is null ? "" : ", " + m.Status)}] {m.Text}");
             break;
         case ["send", var n, var text] when Pick(n) is { } conversation:
-            Report(await helper.SendAsync(conversation.ConversationId, text));
+            Report(await helper.SendAsync(conversation.ConversationId, text, accountPath: conversation.AccountPath));
             break;
         case ["sendto", var number, var text]:
             try { Report(await helper.SendToNumberAsync(number, text)); }

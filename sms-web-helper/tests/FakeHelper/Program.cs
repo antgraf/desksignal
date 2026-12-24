@@ -11,7 +11,11 @@ while (Console.ReadLine() is { } line)
     switch ((string)request["method"]!)
     {
         case "conversations.list":
-            Console.WriteLine($$$"""{"id":{{{id}}},"result":{"conversations":[{"conversationId":"42","name":"Zoë","snippet":"hi","unread":true,"muted":false,"time":"9:41 PM"}]}}""");
+            Console.WriteLine($$$"""{"id":{{{id}}},"result":{"conversations":[{"conversationId":"42","accountPath":"/web/u/0","name":"Zoë","snippet":"hi","unread":true,"muted":false,"time":"9:41 PM"}]}}""");
+            break;
+        case "messages.list" or "send" when (request["params"]?["conversationId"] != null && text != "crash"
+            && (string?)request["params"]?["accountPath"] != "/web/u/0"):
+            Console.WriteLine($$$"""{"id":{{{id}}},"error":{"code":"interrupted","message":"Wrong account."}}""");
             break;
         case "messages.list":
             Console.WriteLine($$$"""{"id":{{{id}}},"result":{"conversationId":"42","messages":[{"messageId":"m1","outgoing":false,"text":"a\nb","kind":"rcs","status":null,"time":"9:41 PM"}]}}""");

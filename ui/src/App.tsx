@@ -28,6 +28,7 @@ type StoredEvent = {
 };
 
 type Conversation = {
+  accountPath: string;
   conversationId: string;
   name: string;
   snippet: string;
@@ -91,6 +92,7 @@ export function App() {
   const [saved, setSaved] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [thread, setThread] = useState<Thread | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const session = useRef(0);
   const [busy, setBusy] = useState(false);
   const [notifyNote, setNotifyNote] = useState<string | null>(null);
@@ -157,6 +159,7 @@ export function App() {
   async function signOut() {
     await run(async () => {
       clearSession();
+      setUnconfirmed(false);
       await invoke("sign_out_messages");
       await load();
     });
@@ -166,17 +169,22 @@ export function App() {
     await run(async () => {
       const current = session.current;
       const next = await invoke<Conversation[]>("list_conversations");
-      if (current === session.current) setConversations(next);
+      if (current !== session.current) return;
+      if (recipient && !next.some(item =>
+        item.accountPath === recipient.accountPath && item.conversationId === recipient.conversationId
+      )) setThread(null);
+      setConversations(next);
     });
   }
 
   async function openConversation(recipient: Conversation) {
     const current = session.current;
-    const conversationId = recipient.conversationId;
+    const { accountPath, conversationId } = recipient;
     setThread(null);
     await run(async () => {
-      const messages = await invoke<SmsMessage[]>("list_messages", { conversationId });
+      const messages = await invoke<SmsMessage[]>("list_messages", { accountPath, conversationId });
       if (current === session.current) {
+        setUnconfirmed(false);
         setThread({ recipient, messages, reply: "", sendNote: null });
       }
     });
@@ -185,19 +193,18 @@ export function App() {
   async function send() {
     if (!thread || !reply.trim() || !ready || busy) return;
     const current = session.current;
-    const { conversationId } = thread.recipient;
+    const { accountPath, conversationId } = thread.recipient;
     await run(async () => {
-      const result = await invoke<SendResult>("send_reply", { conversationId, text: reply });
+      const result = await invoke<SendResult>("send_reply", { accountPath, conversationId, text: reply });
+      // Even if the helper stopped mid-send, keep a content-free warning visible.
+      setUnconfirmed(result.status === "unknown");
       if (current !== session.current) return;
       if (result.status === "unknown") {
-        setThread({
-          ...thread,
-          sendNote: "Not confirmed. It may have been sent. Check the conversation before sending again.",
-        });
+        setThread({ ...thread, sendNote: null });
       } else {
         const sent = { ...thread, reply: "", sendNote: `Send status: ${result.status}.` };
         setThread(sent);
-        const messages = await invoke<SmsMessage[]>("list_messages", { conversationId });
+        const messages = await invoke<SmsMessage[]>("list_messages", { accountPath, conversationId });
         if (current === session.current) setThread({ ...sent, messages });
       }
     });
@@ -307,7 +314,10 @@ export function App() {
             Send reply
           </button>
         </div>
-        {sendNote ? <p className={sendNote.startsWith("Not confirmed") ? "error" : "muted"}>{sendNote}</p> : null}
+        {unconfirmed && (
+          <p className="error" role="alert">Not confirmed. It may have been sent. Check the conversation before sending again.</p>
+        )}
+        {sendNote && <p className="muted">{sendNote}</p>}
       </section>
 
       <section className="card">

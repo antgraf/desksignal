@@ -171,10 +171,10 @@ impl HelperClient {
         read_list(result.get("conversations"))
     }
 
-    pub fn list_messages(&self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+    pub fn list_messages(&self, account_path: &str, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
         let result = self.call(
             "messages.list",
-            json!({ "conversationId": conversation_id, "limit": limit }),
+            json!({ "accountPath": account_path, "conversationId": conversation_id, "limit": limit }),
             PAGE_TIMEOUT,
         )?;
         if result.get("conversationId").and_then(Value::as_str) != Some(conversation_id)
@@ -187,15 +187,15 @@ impl HelperClient {
 
     /// Sends once. A timeout or a helper exit after the request was written returns `unknown`.
     /// The caller must not send that text again automatically.
-    pub fn send(&self, conversation_id: &str, text: &str) -> Result<SendResult> {
-        self.send_with_timeout(conversation_id, text, PAGE_TIMEOUT)
+    pub fn send(&self, account_path: &str, conversation_id: &str, text: &str) -> Result<SendResult> {
+        self.send_with_timeout(account_path, conversation_id, text, PAGE_TIMEOUT)
     }
 
     /// The deadline covers the reply once the request has been written.
-    pub fn send_with_timeout(&self, conversation_id: &str, text: &str, timeout: Duration) -> Result<SendResult> {
+    pub fn send_with_timeout(&self, account_path: &str, conversation_id: &str, text: &str, timeout: Duration) -> Result<SendResult> {
         let reply = self.request(
             "send",
-            json!({ "conversationId": conversation_id, "text": text }),
+            json!({ "accountPath": account_path, "conversationId": conversation_id, "text": text }),
             timeout,
         )?;
         let unknown = || SendResult::unknown(Some(conversation_id.to_owned()));
@@ -332,12 +332,12 @@ impl SmsBridge for HelperClient {
         HelperClient::list_conversations(self, limit)
     }
 
-    fn list_messages(&mut self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
-        HelperClient::list_messages(self, conversation_id, limit)
+    fn list_messages(&mut self, account_path: &str, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+        HelperClient::list_messages(self, account_path, conversation_id, limit)
     }
 
-    fn send(&mut self, conversation_id: &str, text: &str) -> Result<SendResult> {
-        HelperClient::send(self, conversation_id, text)
+    fn send(&mut self, account_path: &str, conversation_id: &str, text: &str) -> Result<SendResult> {
+        HelperClient::send(self, account_path, conversation_id, text)
     }
 
     fn stop(&mut self) -> Result<()> {
@@ -488,12 +488,12 @@ impl HelperSupervisor {
         self.client()?.list_conversations(limit)
     }
 
-    pub fn list_messages(&self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
-        self.client()?.list_messages(conversation_id, limit)
+    pub fn list_messages(&self, account_path: &str, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+        self.client()?.list_messages(account_path, conversation_id, limit)
     }
 
-    pub fn send(&self, conversation_id: &str, text: &str) -> Result<SendResult> {
-        self.client()?.send(conversation_id, text)
+    pub fn send(&self, account_path: &str, conversation_id: &str, text: &str) -> Result<SendResult> {
+        self.client()?.send(account_path, conversation_id, text)
     }
 
     fn client(&self) -> Result<Arc<HelperClient>> {

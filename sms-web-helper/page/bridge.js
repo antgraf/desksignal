@@ -118,6 +118,7 @@
     const id = /\/conversations\/([^/?#]+)/.exec(link?.getAttribute('href') ?? '')?.[1];
     if (!id || id === 'new') return null;
     return {
+      accountPath: basePath(),
       conversationId: decodeURIComponent(id),
       name: textOf(item.querySelector(SEL.name)),
       snippet: textOf(item.querySelector(SEL.snippet)),
@@ -273,14 +274,25 @@
   const inputWaiters = new Map();
 
   function hostInput(request, guard) {
+    if (inputWaiters.size) throw new BridgeError('interrupted', 'Previous browser input is still pending.');
     const seq = ++inputSeq;
     return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, guard, delivered: false, expired: false };
       const timer = setTimeout(() => {
-        inputWaiters.delete(seq);
+        // A timeout settles the request, but does not cancel WebView2 input.
+        // Retain a guard until the host acknowledges a still outstanding event.
+        if (waiter.delivered) inputWaiters.delete(seq);
+        else waiter.expired = true;
         reject(new BridgeError('not_sent', 'The browser did not deliver the input. Nothing was sent.'));
       }, 5_000);
-      inputWaiters.set(seq, { resolve, reject, timer, guard });
-      post({ event: 'pointer', seq, ...request });
+      waiter.timer = timer;
+      inputWaiters.set(seq, waiter);
+      try { post({ event: 'pointer', seq, ...request }); }
+      catch (error) {
+        clearTimeout(timer);
+        inputWaiters.delete(seq);
+        reject(error);
+      }
     });
   }
 
@@ -289,12 +301,20 @@
   for (const type of ['beforeinput', 'keydown', 'click']) {
     window.addEventListener(type, event => {
       if (!event.isTrusted) return;
-      for (const { guard } of inputWaiters.values()) {
-        if (!guard || guard.type !== type) continue;
-        try {
-          guard.check();
-          if (guard.element.contains(event.target)) continue;
-        } catch { /* changed recipient or draft */ }
+      for (const waiter of inputWaiters.values()) {
+        const { guard } = waiter;
+        if (guard.type !== type) continue;
+        if (waiter.expired) {
+          if (type === 'click' && !event.target.closest(SEL.sendButton)) continue;
+        } else {
+          try {
+            guard.check();
+            if (guard.element.contains(event.target)) {
+              waiter.delivered = true;
+              continue;
+            }
+          } catch { /* changed recipient or draft */ }
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
       }
@@ -503,10 +523,12 @@
   host.addEventListener('message', ({ data }) => {
     if (data?.input != null) { finishInput(data); return; }
     if (!data || data.id == null || !Object.hasOwn(methods, data.method)) return;
+    const accountPath = data.params && Object.hasOwn(data.params, 'accountPath') ? data.params.accountPath : basePath();
     queue = queue.then(async () => {
       let interrupted = false;
       try {
         if (state !== 'ready') throw new BridgeError('not_ready', `Google Messages is not ready (${state}).`);
+        if (basePath() !== accountPath) throw new BridgeError('interrupted', 'The Google Messages account path changed.');
         const result = await methods[data.method](data.params ?? {});
         interrupted = result.status === 'unknown';
         post({ id: data.id, result });

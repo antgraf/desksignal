@@ -25,6 +25,7 @@ async function desktop(t, options = {}) {
     window.creates = [];
     window.retries = [];
     window.helperState = "ready";
+    window.accountPath = "/web/u/0";
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
         switch (command) {
@@ -48,8 +49,11 @@ async function desktop(t, options = {}) {
           case "sign_out_messages": window.helperState = "signed_out"; return;
           case "refresh_status": return { state: window.helperState };
           case "list_conversations":
-            return [{ conversationId: "1", name: "Alpha" }, { conversationId: "2", name: "Beta" }];
+            return ["Alpha", "Beta"].map((name, i) => ({
+              conversationId: String(i + 1), name, accountPath: window.accountPath,
+            }));
           case "list_messages":
+            if (args.accountPath !== window.accountPath) throw new Error("Account changed");
             if (args.conversationId === "2") {
               if (options.rejectBeta) throw new Error("Beta timeout");
               if (options.delayBeta) await new Promise(resolve => { window.releaseBeta = resolve; });
@@ -58,6 +62,7 @@ async function desktop(t, options = {}) {
             return [{ messageId: "a", text: "Alpha only" }];
           case "send_reply":
             window.sends.push(args);
+            if (options.delaySend) await new Promise(resolve => { window.releaseSend = resolve; });
             return { status: args.conversationId === "1" ? "unknown" : "sent" };
           default: throw new Error("Unexpected command " + command);
         }
@@ -102,8 +107,8 @@ test("an unconfirmed draft and warning never follow a successful switch", async 
   await click("Send reply");
   await page.getByText("Send status: sent.").waitFor();
   assert.deepEqual(await sends(), [
-    { conversationId: "1", text: "Alpha draft" },
-    { conversationId: "2", text: "Beta reply" },
+    { accountPath: "/web/u/0", conversationId: "1", text: "Alpha draft" },
+    { accountPath: "/web/u/0", conversationId: "2", text: "Beta reply" },
   ]);
 });
 
@@ -130,6 +135,28 @@ test("a delayed read cannot restore a conversation after session loss", async t 
   await page.locator("button:enabled", { hasText: "Refresh status" }).waitFor();
   assert.equal(await page.getByText("Beta only").count(), 0);
   assert.equal(await reply.inputValue(), "");
+});
+
+test("a refreshed list from another account invalidates the draft even for the same ID", async t => {
+  const { page, click, reply } = await alpha(t);
+  await page.evaluate(() => { window.accountPath = "/web/u/1"; });
+  await click("List conversations");
+  await page.getByText("Choose a conversation to read it.").waitFor();
+  assert.ok(await reply.isDisabled());
+  assert.equal(await reply.inputValue(), "");
+});
+
+test("session loss during send preserves only the uncertainty warning", async t => {
+  const { page, click, reply, sends } = await alpha(t, { delaySend: true });
+  await click("Send reply");
+  await page.waitForFunction(() => !!window.releaseSend);
+  await page.evaluate(() => { window.helperState = "stopped"; });
+  await page.getByText("Stopped", { exact: true }).waitFor();
+  await page.evaluate(() => window.releaseSend());
+  await page.getByText(/Not confirmed/).waitFor();
+  assert.equal(await reply.inputValue(), "");
+  assert.equal(await page.getByText("Alpha only").count(), 0);
+  assert.equal((await sends()).length, 1);
 });
 
 test("incoming storage failures are visible in the desktop", async t => {
@@ -177,10 +204,10 @@ test("an uncertain calendar submission warns before any manual resubmission", as
   assert.deepEqual(await page.evaluate(() => [window.creates.length, window.retries.length]), [1, 0]);
 });
 
-test("failed calendar reconnection identifies the retained account before creating events", async t => {
+test("failed calendar reconnection asks for verification without assuming which account is active", async t => {
   const { page, click } = await desktop(t, { calendar: "connected" });
   await click("Connect Google Calendar");
-  await page.getByText(/previous Google account is still connected/).waitFor();
+  await page.getByText(/Verify the active Google account/).waitFor();
   await page.getByText(/No fresh refresh token/).waitFor();
   assert.equal(await page.evaluate(() => window.creates.length), 0);
 });

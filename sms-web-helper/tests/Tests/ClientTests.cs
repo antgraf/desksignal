@@ -17,9 +17,11 @@ public class ClientTests
         helper.Start();
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.Equal("Zoë", Assert.Single(await helper.ListConversationsAsync()).Name);
-        Assert.Equal("a\nb", Assert.Single(await helper.ListMessagesAsync("42")).Text);
-        Assert.Equal("sent", (await helper.SendAsync("42", "línea 1\nlínea 2 👍")).Status);
+        var conversation = Assert.Single(await helper.ListConversationsAsync());
+        Assert.Equal("Zoë", conversation.Name);
+        Assert.Equal("/web/u/0", conversation.AccountPath);
+        Assert.Equal("a\nb", Assert.Single(await helper.ListMessagesAsync("42", accountPath: conversation.AccountPath)).Text);
+        Assert.Equal("sent", (await helper.SendAsync("42", "línea 1\nlínea 2 👍", accountPath: conversation.AccountPath)).Status);
         Assert.Equal("línea 1\nlínea 2 👍", (await incoming.Task.WaitAsync(TimeSpan.FromSeconds(10))).Text);
     }
 

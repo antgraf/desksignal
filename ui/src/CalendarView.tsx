@@ -120,7 +120,7 @@ export function CalendarView() {
     const current = await invoke<CalendarStatus>("calendar_status");
     setStatus(current);
     if (current.connected) {
-      setNote("The previous Google account is still connected. New events will go to that account.");
+      setNote("Calendar is connected. Verify the active Google account before creating events.");
     }
   }
 

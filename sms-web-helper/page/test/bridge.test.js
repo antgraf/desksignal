@@ -54,7 +54,10 @@ async function open(t, setup = '', { dropClickAck = false, beforeClick } = {}) {
           }
           else if (request.action === 'insert') await page.keyboard.insertText(request.text);
           else if (request.action === 'enter') await page.keyboard.press('Enter');
-          await page.evaluate(seq => toPage({ input: seq, ok: true }), request.seq);
+          await page.evaluate(seq => {
+            toPage({ input: seq, ok: true });
+            window.acknowledged = seq;
+          }, request.seq);
         } catch {
           await page.evaluate(seq => toPage({ input: seq, ok: false }), request.seq).catch(() => {});
         }
@@ -69,6 +72,29 @@ test('reports ready, then lists conversations', async t => {
   const { call, state } = await open(t); await state('ready');
   const { result } = await call('conversations.list');
   assert.deepEqual(result.conversations.map(c => [c.conversationId, c.name, c.unread]), [['42', 'Alex', false], ['43', 'Bank', false]]);
+});
+
+test('account changes between list, read and send reject the previous account path', async t => {
+  const { page, call, state, events } = await open(t); await state('ready');
+  const { result } = await call('conversations.list');
+  const { accountPath, conversationId } = result.conversations[0];
+  assert.equal(accountPath, '/web/u/0');
+  const params = { accountPath, conversationId };
+  assert.equal((await call('messages.list', params)).result.conversationId, '42');
+  await page.evaluate(() => {
+    history.pushState(null, '', '/web/u/1/conversations');
+    render();
+  });
+  assert.equal((await call('messages.list', params)).error?.code, 'interrupted');
+  assert.equal((await call('send', { ...params, text: 'private' })).error?.code, 'interrupted');
+  await page.evaluate(() => {
+    toPage({ id: 99, method: 'send', params: { conversationId: '42', text: 'queued' } });
+    history.pushState(null, '', '/web/u/0/conversations');
+    render();
+  });
+  await page.waitForFunction(() => fromPage.some(m => m.id === 99));
+  assert.equal(await page.evaluate(() => fromPage.find(m => m.id === 99).error?.code), 'interrupted');
+  assert.deepEqual(await events('pointer'), []);
 });
 
 test('a notified message is reported once, with the full text', async t => {
@@ -150,6 +176,25 @@ test('a lost click acknowledgement leaves a single uncertain send', async t => {
   const reply = await call('send', { conversationId: '42', text: 'only once' });
   assert.equal(reply.result?.status, 'unknown');
   assert.deepEqual(await page.evaluate(() => sends), [{ id: '42', text: 'only once' }]);
+  await page.locator('a[href$="/43"]').click();
+  assert.ok(page.url().endsWith('/43'), 'lost acknowledgement must not disable manual navigation');
+});
+
+test('a host click arriving after timeout cannot send a replacement draft', async t => {
+  const { page, call, state } = await open(t, '', { beforeClick: async () => {
+    await new Promise(resolve => setTimeout(resolve, 5300));
+    delete db[43];
+    db[44] = { ...db[42], name: 'Sam', draft: 'my draft' };
+    history.pushState(null, '', '/web/u/0/conversations/44');
+    render();
+    document.querySelector('.real').disabled = false;
+  } });
+  await state('ready');
+  const reply = await call('send', { conversationId: '42', text: 'hello' });
+  assert.equal(reply.result?.status, 'unknown');
+  await page.waitForFunction(() => window.acknowledged === 2);
+  assert.deepEqual(await page.evaluate(() => sends), []);
+  assert.equal(await page.locator('[data-e2e-message-input-box]').innerText(), 'my draft');
 });
 
 test('a slow draft clear after dispatch never reports a clean refusal', async t => {
@@ -162,6 +207,7 @@ test('a slow draft clear after dispatch never reports a clean refusal', async t 
 
 test('a switch while the host delivers a click leaves the other draft untouched', async t => {
   const { page, call, state } = await open(t, '', { beforeClick: () => {
+    delete db[43];
     db[44] = { ...db[42], name: 'Sam', draft: 'my draft' };
     history.pushState(null, '', '/web/u/0/conversations/44');
     render();

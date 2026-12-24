@@ -57,6 +57,7 @@ pub struct IncomingMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
+    pub account_path: String,
     pub conversation_id: String,
     pub name: String,
     pub snippet: String,

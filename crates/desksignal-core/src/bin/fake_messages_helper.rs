@@ -64,6 +64,7 @@ fn main() {
             "conversations.list" => emit(
                 &mut stdout,
                 &json!({"id": id, "result": {"conversations": [{
+                    "accountPath": "/web/u/0",
                     "conversationId": "42",
                     "name": "Alex",
                     "snippet": "hello",
@@ -71,6 +72,10 @@ fn main() {
                     "muted": false,
                     "time": "9:41 PM"
                 }]}}),
+            ),
+            "messages.list" | "send" if parsed.pointer("/params/accountPath").and_then(Value::as_str) != Some("/web/u/0") => emit(
+                &mut stdout,
+                &json!({"id": id, "error": {"code": "interrupted", "message": "Account changed."}}),
             ),
             "messages.list" => emit(
                 &mut stdout,

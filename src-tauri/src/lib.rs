@@ -154,24 +154,26 @@ fn list_conversations(state: State<AppState>) -> Result<Vec<Conversation>, Strin
 #[tauri::command]
 fn list_messages(
     state: State<AppState>,
+    account_path: String,
     conversation_id: String,
 ) -> Result<Vec<SmsMessage>, String> {
     state
         .helper
-        .list_messages(&conversation_id, 25)
+        .list_messages(&account_path, &conversation_id, 25)
         .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
 fn send_reply(
     state: State<AppState>,
+    account_path: String,
     conversation_id: String,
     text: String,
 ) -> Result<SendResult, String> {
     // One attempt only. An `unknown` result is returned to the UI and is not sent again here.
     state
         .helper
-        .send(&conversation_id, &text)
+        .send(&account_path, &conversation_id, &text)
         .map_err(|err| err.to_string())
 }
 

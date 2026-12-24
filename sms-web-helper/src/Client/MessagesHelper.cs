@@ -71,11 +71,26 @@ public sealed class MessagesHelper : IAsyncDisposable
         Read<List<Conversation>>((await CallAsync("conversations.list", new() { ["limit"] = limit }, cancel))?["conversations"]);
 
     /// <summary>Opens the conversation to read it, which can mark it as read on the phone.</summary>
-    public async Task<IReadOnlyList<Message>> ListMessagesAsync(string conversationId, int limit = 25, CancellationToken cancel = default) =>
-        Read<List<Message>>((await CallAsync("messages.list", new() { ["conversationId"] = conversationId, ["limit"] = limit }, cancel))?["messages"]);
+    public async Task<IReadOnlyList<Message>> ListMessagesAsync(string conversationId, int limit = 25, CancellationToken cancel = default, string? accountPath = null)
+    {
+        var parameters = ThreadParameters(conversationId, accountPath);
+        parameters["limit"] = limit;
+        return Read<List<Message>>((await CallAsync("messages.list", parameters, cancel))?["messages"]);
+    }
 
-    public Task<SendResult> SendAsync(string conversationId, string text, CancellationToken cancel = default) =>
-        SendAsync(new JsonObject { ["conversationId"] = conversationId, ["text"] = text }, cancel);
+    public Task<SendResult> SendAsync(string conversationId, string text, CancellationToken cancel = default, string? accountPath = null)
+    {
+        var parameters = ThreadParameters(conversationId, accountPath);
+        parameters["text"] = text;
+        return SendAsync(parameters, cancel);
+    }
+
+    private static JsonObject ThreadParameters(string conversationId, string? accountPath)
+    {
+        var parameters = new JsonObject { ["conversationId"] = conversationId };
+        if (accountPath is not null) parameters["accountPath"] = accountPath;
+        return parameters;
+    }
 
     /// <param name="confirmation">
     /// Google Messages shows a saved contact's name instead of the number. By default that stops the send with

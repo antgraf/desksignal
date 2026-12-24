@@ -78,21 +78,24 @@ fn lists_reads_and_sends_once() {
 
     let conversations = client.list_conversations(10).unwrap();
     assert_eq!(conversations[0].name, "Alex");
-    let messages = client.list_messages("42", 10).unwrap();
+    assert_eq!(conversations[0].account_path, "/web/u/0");
+    assert!(client.list_messages("/web/u/1", "42", 10).is_err());
+    assert!(client.send("/web/u/1", "42", "wrong account").is_err());
+    let messages = client.list_messages("/web/u/0", "42", 10).unwrap();
     assert_eq!(messages[0].text, "hello from the phone");
     // The fixture always returns conversation 42. Never open its contents as 77.
-    assert!(client.list_messages("77", 10).is_err());
+    assert!(client.list_messages("/web/u/0", "77", 10).is_err());
 
-    let sent = client.send("42", "On my way").unwrap();
+    let sent = client.send("/web/u/0", "42", "On my way").unwrap();
     assert_eq!(sent.status, "sent");
 
-    let unknown = client.send("42", "unknown").unwrap();
+    let unknown = client.send("/web/u/0", "42", "unknown").unwrap();
     assert!(unknown.is_unknown());
     // The client returns unknown and does not send the same text again.
     let sends = std::fs::read_to_string(&log).unwrap();
     assert_eq!(sends.lines().collect::<Vec<_>>(), ["On my way", "unknown"]);
 
-    let refused = client.send("42", "refuse").unwrap_err().to_string();
+    let refused = client.send("/web/u/0", "42", "refuse").unwrap_err().to_string();
     assert!(refused.contains("not_sent"));
     client.shutdown();
 }
@@ -109,13 +112,13 @@ fn ambiguous_sends_retain_the_requested_conversation_and_never_retry() {
     client.status().unwrap();
     let cases = ["empty", "internal", "wrong conversation", "silent", "exit"];
     for text in cases {
-        let result = client.send_with_timeout("77", text, Duration::from_secs(1)).unwrap();
+        let result = client.send_with_timeout("/web/u/0", "77", text, Duration::from_secs(1)).unwrap();
         assert!(result.is_unknown(), "{text}");
         assert_eq!(result.conversation_id.as_deref(), Some("77"));
     }
     client.shutdown();
     assert_eq!(std::fs::read_to_string(log).unwrap().lines().collect::<Vec<_>>(), cases);
-    assert!(client.send("77", "stopped").is_err());
+    assert!(client.send("/web/u/0", "77", "stopped").is_err());
 }
 
 #[test]

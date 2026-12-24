@@ -4,7 +4,7 @@ namespace DeskSignal.Messages;
 /// <param name="Source">"notification" or "list".</param>
 public sealed record IncomingMessage(string ConversationId, string From, string Text, string Source, DateTimeOffset ReceivedAt);
 
-public sealed record Conversation(string ConversationId, string Name, string Snippet, bool Unread, bool Muted, string Time);
+public sealed record Conversation(string ConversationId, string Name, string Snippet, bool Unread, bool Muted, string Time, string AccountPath);
 
 /// <param name="Kind">"sms", "rcs" or null when the page does not say.</param>
 /// <param name="Status">"sending", "sent", "delivered", "read", "failed" or null.</param>
