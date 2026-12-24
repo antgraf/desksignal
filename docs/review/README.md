@@ -19,6 +19,15 @@ The review covers the [main snapshot](https://github.com/antgraf/desksignal/tree
 
 ### Regression checks for the P1 fixes
 
+[PR #11](https://github.com/antgraf/desksignal/pull/11) covers APP-1, MSG-1 through MSG-3,
+CORE-1 and CORE-2, and CAL-1 and CAL-2. Windows verification of the
+[implementation](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c)
+passed 50 Rust workspace tests, 10 desktop UI tests, 24 Chrome bridge tests and
+20 .NET tests. The Rust debug workspace, UI and .NET solution built successfully.
+The sample also refused a cached recipient after sign-out with the fake helper.
+Live WebView2 and phone delivery, Google sign-in, Credential Manager, notification
+delivery and packaged installation still need manual verification.
+
 Run these from the repo root with Chrome, Node, .NET 10 and Rust on Windows. Use
 `CHROME_PATH` if Chrome is installed outside its usual location. The tests use synthetic data.
 
@@ -29,7 +38,7 @@ Run these from the repo root with Chrome, Node, .NET 10 and Rust on Windows. Use
 | `dotnet test sms-web-helper/DeskSignal.Messages.slnx` | MSG-3 contact confirmation round trip and existing helper contracts |
 | `cargo test --workspace --locked` | CORE-1 uncertain send outcomes, CORE-2 startup and storage errors, CAL-1 partial writes and CAL-2 account changes |
 
-The [helper contract](../../sms-web-helper/README.md) changed for number-based sends.
+The [helper contract](../../sms-web-helper/README.md) changed for account paths and number-based sends.
 Deploy the client and helper together. Avoid automatic resends. Local Calendar reminder
 recovery and SMS failure counts last only for the current run.
 

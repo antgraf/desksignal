@@ -13,6 +13,8 @@ identified below. The proposed tests describe acceptance criteria.
 
 ## CORE-1 · P1 · Preserve uncertainty after sending
 
+[PR #11](https://github.com/antgraf/desksignal/pull/11) · [Tested code 0327888](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c) · [Results and remaining checks](README.md#regression-checks-for-the-p1-fixes)
+
 **Failure.** Have the fake helper log a send and reply with its matching ID
 and an empty result. In `src/sms/helper.rs:185–194,311–314,357–365`,
 `HelperClient::send` propagates the missing-status decode error. Only two
@@ -27,7 +29,9 @@ with [MSG-1](messages.md), which covers click acknowledgement in the page.
 writing from typed replies and uncertain outcomes. `send_with_timeout`
 keeps explicit refusals as errors and returns `unknown` with the requested
 conversation ID for malformed, mismatched or indeterminate replies. It
-never retries. Run `cargo test -p desksignal-core --test helper_status`.
+never retries. Pass the listed conversation's `account_path` before its ID to
+the Rust read and send methods. A mismatched read result cannot open the composer.
+Run `cargo test -p desksignal-core --test helper_status`.
 
 **Acceptance.** Simulate an empty result, an internal error after logging,
 an exit after reading and an unanswered request with a short test deadline.
@@ -35,6 +39,8 @@ Each returns `unknown` with one log entry. Explicit `not_sent` stays an error
 and a valid `sent` reply succeeds.
 
 ## CORE-2 · P1 · Surface lost incoming messages
+
+[PR #11](https://github.com/antgraf/desksignal/pull/11) · [Tested code 0327888](https://github.com/antgraf/desksignal/commit/03278885495862c5e4265681fbe49d8e6adb029c) · [Results and remaining checks](README.md#regression-checks-for-the-p1-fixes)
 
 **Failure.** In `src-tauri/src/lib.rs:356–385,413–431,487`,
 `handle_helper_event` drops events if setup takes longer than about one
