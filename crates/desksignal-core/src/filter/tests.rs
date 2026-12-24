@@ -318,3 +318,36 @@ fn classifier_does_not_receive_a_password() {
         assert!(!state.contains("abcdef.ghijk.lmno"));
     }
 }
+
+#[test]
+fn classifier_survives_a_multibyte_label_window() {
+    let (_dir, db) = db();
+    let fake = Arc::new(FakeEvaluator::answering(notify_confidently()));
+    let engine = FilterEngine::with_evaluator(Arc::new(MemoryPorts::default()), fake.clone());
+    let body = format!("verification code{}é", "x".repeat(47));
+    engine
+        .classify_sms(&db, 8, "Alex", &body, None, &[])
+        .unwrap();
+    engine
+        .classify_mail(
+            &db,
+            "me@gmail.com",
+            1,
+            13,
+            "Alex <alex@example.test>",
+            "verification code",
+            &body,
+            None,
+            &[],
+        )
+        .unwrap();
+    engine
+        .classify_sms(&db, 9, "Alex", "PIN is 482193", None, &[])
+        .unwrap();
+    engine
+        .classify_sms(&db, 10, "Alex", "2FA: 482193 tonight", None, &[])
+        .unwrap();
+    for call in fake.calls.lock().unwrap().iter() {
+        assert!(!call.to_string().contains("482193"));
+    }
+}

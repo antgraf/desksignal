@@ -64,8 +64,10 @@ fn redact_labeled_codes(text: &str) -> String {
         "2fa code",
         "your 2fa",
         "2fa is",
+        "2fa:",
         "two-factor",
         "pin code",
+        "pin is",
         "pin:",
         "otp",
         "code is",
@@ -128,12 +130,18 @@ fn collect_code(text: &str) -> Option<(usize, usize)> {
     }
 }
 
+fn char_window(text: &str, start: usize, end: usize) -> (usize, &str) {
+    let start = text.floor_char_boundary(start.min(text.len()));
+    let end = text.ceil_char_boundary(end.min(text.len())).max(start);
+    (start, &text[start..end])
+}
+
 fn redact_code_nearby(text: &str, start: usize) -> String {
     if start >= text.len() {
         return text.to_string();
     }
-    let window_end = (start + 48).min(text.len());
-    if let Some((rel_at, rel_end)) = collect_code(&text[start..window_end]) {
+    let (start, window) = char_window(text, start, start.saturating_add(48));
+    if let Some((rel_at, rel_end)) = collect_code(window) {
         replace_range(text, start + rel_at, start + rel_end)
     } else {
         text.to_string()
@@ -141,8 +149,8 @@ fn redact_code_nearby(text: &str, start: usize) -> String {
 }
 
 fn redact_code_before(text: &str, end: usize) -> String {
-    let start = end.saturating_sub(48);
-    let window = &text[start..end];
+    let end = text.floor_char_boundary(end.min(text.len()));
+    let (start, window) = char_window(text, end.saturating_sub(48), end);
     if let Some((rel_at, rel_end)) = collect_code_from_end(window) {
         replace_range(text, start + rel_at, start + rel_end)
     } else {
@@ -216,11 +224,18 @@ fn redact_secret_assignments(text: &str) -> String {
                 break;
             }
             // Authorization: Bearer <token> should drop the scheme and the secret.
-            if current[value_at..]
-                .to_ascii_lowercase()
-                .starts_with("bearer ")
-            {
-                value_at += 7;
+            // A tab or newline between the scheme and the token is still a separator.
+            let scheme = current[value_at..].to_ascii_lowercase();
+            if scheme.starts_with("bearer") {
+                let after_scheme = value_at + 6;
+                let gap = current[after_scheme..]
+                    .chars()
+                    .take_while(|ch| ch.is_whitespace())
+                    .map(char::len_utf8)
+                    .sum::<usize>();
+                if gap > 0 {
+                    value_at = after_scheme + gap;
+                }
             }
             let value_len = current[value_at..]
                 .chars()
@@ -242,10 +257,22 @@ fn redact_bearer_tokens(text: &str) -> String {
     let mut from = 0;
     loop {
         let lower = current.to_ascii_lowercase();
-        let Some(rel) = lower[from..].find("bearer ") else {
+        let Some(rel) = lower[from..].find("bearer") else {
             break;
         };
-        let value_at = from + rel + 7;
+        let after_scheme = from + rel + 6;
+        let gap = current
+            .get(after_scheme..)
+            .unwrap_or("")
+            .chars()
+            .take_while(|ch| ch.is_whitespace())
+            .map(char::len_utf8)
+            .sum::<usize>();
+        from = after_scheme;
+        if gap == 0 {
+            continue;
+        }
+        let value_at = after_scheme + gap;
         let value_len = current[value_at..]
             .chars()
             .take_while(|ch| !ch.is_whitespace())
@@ -422,6 +449,13 @@ mod tests {
         assert!(!pin.contains("482193"));
         let two_fa = redact_text("Your 2FA is 482193");
         assert!(!two_fa.contains("482193"));
+        assert!(!redact_text("PIN is 482193").contains("482193"));
+        assert!(!redact_text("2FA: 482193").contains("482193"));
+        let body = format!("verification code{}é", "x".repeat(47));
+        let redacted = redact_text(&body);
+        assert!(redacted.contains('é'));
+        let tab = redact_text("Authorization: Bearer\tabcdef.ghijk.lmno");
+        assert!(!tab.contains("abcdef.ghijk.lmno"));
     }
 
     #[test]

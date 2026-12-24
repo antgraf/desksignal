@@ -48,9 +48,11 @@ fn labeled_code(text: &str) -> Option<String> {
         "2fa code",
         "your 2fa",
         "2fa is",
+        "2fa:",
         "two-factor",
         "pin code",
         "your pin",
+        "pin is",
         "pin:",
         "otp",
         "code is",
@@ -195,5 +197,7 @@ mod tests {
             extract_otp("", "Your verification code is 482 193").as_deref(),
             Some("482193")
         );
+        assert_eq!(extract_otp("", "PIN is 482193").as_deref(), Some("482193"));
+        assert_eq!(extract_otp("", "2FA: 482193").as_deref(), Some("482193"));
     }
 }
