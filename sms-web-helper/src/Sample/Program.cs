@@ -22,10 +22,13 @@ void Log(string entry)
 var received = 0;
 var stopping = false;
 IReadOnlyList<Conversation> conversations = [];
+var session = 0;
+var listedSession = -1;
 await using var helper = new MessagesHelper(helperPath);
 
 helper.StateChanged += state =>
 {
+    if (state != "ready") Interlocked.Increment(ref session);
     Log($"state {state}");
     Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] State: {state}");
     if (state == "signed_out") Console.WriteLine("           Type 'show' to open the window and sign in.");
@@ -64,9 +67,15 @@ async Task RunAsync(string[] parts)
         case ["show"]: await helper.ShowAsync(); break;
         case ["hide"]: await helper.HideAsync(); break;
         case ["status"]: Console.WriteLine($"{helper.State}, {received} received since start"); break;
-        case ["signout"]: await helper.SignOutAsync(); break;
+        case ["signout"]:
+            conversations = [];
+            await helper.SignOutAsync();
+            break;
         case ["list"]:
+            conversations = [];
+            listedSession = Volatile.Read(ref session);
             conversations = await helper.ListConversationsAsync();
+            if (listedSession != Volatile.Read(ref session)) break;
             for (var i = 0; i < conversations.Count; i++)
                 Console.WriteLine($"{i + 1,3} {(conversations[i].Unread ? "*" : " ")} {conversations[i].Name}: {conversations[i].Snippet}");
             break;
@@ -78,18 +87,22 @@ async Task RunAsync(string[] parts)
             Report(await helper.SendAsync(conversation.ConversationId, text, accountPath: conversation.AccountPath));
             break;
         case ["sendto", var number, var text]:
+            var searchSession = Volatile.Read(ref session);
             try { Report(await helper.SendToNumberAsync(number, text)); }
             catch (MessagesException e) when (e.Code == "recipient_unverified" && e.Confirmation is { } confirmation)
             {
                 Console.Write($"Google Messages opened \"{confirmation.Recipient}\" for {number}. Send to it? (y/n) ");
-                if (Console.ReadLine()?.Trim() == "y") Report(await helper.SendToNumberAsync(number, text, confirmation));
+                if (Console.ReadLine()?.Trim() != "y") break;
+                if (searchSession != Volatile.Read(ref session)) Console.WriteLine("Session changed. Check the recipient again.");
+                else Report(await helper.SendToNumberAsync(number, text, confirmation));
             }
             break;
         default: Console.WriteLine("Not understood. Run 'list' first, then use the number shown."); break;
     }
 }
 
-Conversation? Pick(string n) => int.TryParse(n, out var i) && i > 0 && i <= conversations.Count ? conversations[i - 1] : null;
+Conversation? Pick(string n) => listedSession == Volatile.Read(ref session) &&
+    int.TryParse(n, out var i) && i > 0 && i <= conversations.Count ? conversations[i - 1] : null;
 
 void Report(SendResult result)
 {
