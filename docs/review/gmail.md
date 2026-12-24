@@ -1,8 +1,16 @@
 # Gmail supplement for PR #8
 
-These five open records apply only to [the reviewed PR #8 commit](https://github.com/antgraf/desksignal/pull/8/commits/f79b9c289d973a12635001095d4c4cc911497167).
-They are separate from the review of main at `7dfaeaa`. Recheck the PR
-head before implementing. Bare Rust filenames refer to
+[PR #8](https://github.com/antgraf/desksignal/pull/8) addressed MAIL-1 through MAIL-5 in
+[b958a77](https://github.com/antgraf/desksignal/commit/b958a7712a3e67624483c79f37b0357aa76d8d50).
+Regression tests cover account switches and UID reuse, page rollback and retry,
+database availability during a delayed fetch, rejected credentials and exact
+sender rule replacement. All 43 Rust workspace tests and the UI build passed
+on Windows. Live Gmail, Credential Manager and notifications still need the
+[M3 checks](../m3-windows-test.md). Windows notification delivery is best
+effort. A failed toast is not retried after a successful inbox write.
+
+The five records below document [the original PR #8 commit](https://github.com/antgraf/desksignal/pull/8/commits/f79b9c289d973a12635001095d4c4cc911497167).
+They are separate from the review of main at `7dfaeaa`. Bare Rust filenames refer to
 `crates/desksignal-core/src/mail/` in that commit. Inspect with
 `git show f79b9c2:crates/desksignal-core/src/mail/runtime.rs`, for example.
 
