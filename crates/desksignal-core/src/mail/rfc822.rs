@@ -22,7 +22,7 @@ pub fn parse_rfc822(raw: &[u8]) -> ParsedMail {
     let content_type = headers
         .iter()
         .find(|(name, _)| name == "content-type")
-        .map(|(_, value)| value.to_ascii_lowercase())
+        .map(|(_, value)| value.clone())
         .unwrap_or_else(|| "text/plain".into());
     let transfer = headers
         .iter()
@@ -30,7 +30,11 @@ pub fn parse_rfc822(raw: &[u8]) -> ParsedMail {
         .map(|(_, value)| value.to_ascii_lowercase())
         .unwrap_or_default();
     let text = extract_text(&content_type, &transfer, body);
-    ParsedMail { from, subject, text }
+    ParsedMail {
+        from,
+        subject,
+        text,
+    }
 }
 
 pub fn snippet(text: &str) -> String {
@@ -82,18 +86,24 @@ fn parse_headers(header_text: &str) -> Vec<(String, String)> {
 }
 
 fn extract_text(content_type: &str, transfer: &str, body: &str) -> String {
-    if content_type.contains("multipart/") {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if media_type.starts_with("multipart/") {
         if let Some(boundary) = boundary_of(content_type) {
             if let Some(plain) = multipart_part(body, &boundary, "text/plain") {
                 return plain;
             }
             if let Some(html) = multipart_part(body, &boundary, "text/html") {
-                return strip_tags(&html);
+                return html;
             }
         }
     }
     let decoded = decode_body(transfer, body);
-    if content_type.contains("text/html") {
+    if media_type == "text/html" {
         strip_tags(&decoded)
     } else {
         decoded
@@ -101,9 +111,13 @@ fn extract_text(content_type: &str, transfer: &str, body: &str) -> String {
 }
 
 fn boundary_of(content_type: &str) -> Option<String> {
-    let at = content_type.find("boundary=")?;
-    let value = content_type[at + 9..].trim().trim_matches('"');
-    let value = value.split(';').next().unwrap_or(value).trim().trim_matches('"');
+    // Parameter names are case-insensitive, boundary strings are case-sensitive.
+    let value = content_type.split(';').skip(1).find_map(|param| {
+        let (name, value) = param.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("boundary")
+            .then(|| value.trim().trim_matches('"'))
+    })?;
     if value.is_empty() {
         None
     } else {
@@ -113,7 +127,10 @@ fn boundary_of(content_type: &str) -> Option<String> {
 
 fn multipart_part(body: &str, boundary: &str, want: &str) -> Option<String> {
     let marker = format!("--{boundary}");
-    for part in body.split(&marker) {
+    for part in body.split(&marker).skip(1) {
+        if part.starts_with("--") {
+            break;
+        }
         let (headers, content) = split_header_body(part);
         let headers = parse_headers(headers);
         let content_type = headers
@@ -121,14 +138,15 @@ fn multipart_part(body: &str, boundary: &str, want: &str) -> Option<String> {
             .find(|(name, _)| name == "content-type")
             .map(|(_, value)| value.to_ascii_lowercase())
             .unwrap_or_default();
-        if content_type.contains(want) || (want == "text/plain" && content_type.is_empty() && !content.trim().is_empty())
+        if content_type.contains(want)
+            || (want == "text/plain" && content_type.is_empty() && !content.trim().is_empty())
         {
             let transfer = headers
                 .iter()
                 .find(|(name, _)| name == "content-transfer-encoding")
                 .map(|(_, value)| value.to_ascii_lowercase())
                 .unwrap_or_default();
-            let decoded = decode_body(&transfer, content.trim_end_matches('-').trim());
+            let decoded = decode_body(&transfer, content.trim());
             if content_type.contains("text/html") {
                 return Some(strip_tags(&decoded));
             }
@@ -143,7 +161,10 @@ fn multipart_part(body: &str, boundary: &str, want: &str) -> Option<String> {
 fn decode_body(transfer: &str, body: &str) -> String {
     if transfer.contains("base64") {
         let compact: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
-        if let Ok(bytes) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, compact.as_bytes()) {
+        if let Ok(bytes) = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            compact.as_bytes(),
+        ) {
             return String::from_utf8_lossy(&bytes).into_owned();
         }
     }
@@ -170,7 +191,11 @@ fn decode_quoted_printable(input: &str) -> String {
                 continue;
             }
             if i + 2 < bytes.len() {
-                if let Ok(byte) = u8::from_str_radix(&input[i + 1..i + 3], 16) {
+                let pair = &bytes[i + 1..i + 3];
+                if let Some(byte) = std::str::from_utf8(pair)
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                {
                     out.push(byte);
                     i += 3;
                     continue;
@@ -214,6 +239,20 @@ mod tests {
         assert!(parsed.subject.contains("441122"));
         assert!(parsed.text.contains("441122"));
         assert_eq!(sender_address(&parsed.from), "otp@bank.example");
+    }
+
+    #[test]
+    fn preserves_boundary_case_and_decodes_only_the_plain_part() {
+        let raw = b"Content-Type: Multipart/Alternative; Boundary = \"AbC\"\r\n\r\n--AbC\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVsbG8=\r\n--AbC--\r\n";
+        assert_eq!(parse_rfc822(raw).text, "Hello");
+    }
+
+    #[test]
+    fn malformed_quoted_printable_preserves_multibyte_text() {
+        assert_eq!(
+            decode_quoted_printable("=A\u{20ac}=20end"),
+            "=A\u{20ac} end"
+        );
     }
 
     #[test]

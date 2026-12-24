@@ -5,8 +5,8 @@ overview: >-
   Google Calendar, SMS/RCS through the official Google Messages web client
   in a WebView2 helper (no Android companion in v0), rules + TypeSafe Jev
   cloud default, OpenAI-compatible chat default (Ollama optional). The SMS
-  gate passed on a real phone. Next is the desktop skeleton, then wiring
-  the helper into the app.
+  gate passed on a real phone. The tray app integrates the Messages helper,
+  Gmail and Google Calendar. See the Windows test guides for live checks.
 todos:
   - id: s0-sms-spike
     content: "S0 — SMS gate: official Google Messages web client in the WebView2 helper; sign-in, pair, list, read, send, and session restore on Anton’s phone"
@@ -16,7 +16,7 @@ todos:
     status: completed
   - id: m2-sms-helper
     content: "M2 — SMS in the app: sign-in window, receive into the event bus, list and read, send, sign out, show helper state in the tray"
-    status: completed
+    status: in_progress
   - id: m3-gmail
     content: "M3 — Gmail: MailConnector + IMAP XOAUTH2, BYO OAuth wizard, rules, OTP"
     status: in_progress

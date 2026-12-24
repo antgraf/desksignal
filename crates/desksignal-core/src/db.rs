@@ -30,20 +30,33 @@ CREATE TABLE IF NOT EXISTS calendar_reminders (
     fired_at TEXT,
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS mail_messages (
-    uid INTEGER PRIMARY KEY,
+-- Earlier preview builds used unscoped mail_messages/mail_rules. Leave
+-- those tables untouched: there is no reliable owner for their data.
+CREATE TABLE IF NOT EXISTS inbox_cursors (
+    account TEXT NOT NULL,
+    validity INTEGER NOT NULL,
+    uid INTEGER NOT NULL,
+    PRIMARY KEY (account, validity)
+);
+CREATE TABLE IF NOT EXISTS inbox_messages (
+    account TEXT NOT NULL,
+    validity INTEGER NOT NULL,
+    uid INTEGER NOT NULL,
     sender TEXT NOT NULL,
     subject TEXT NOT NULL,
     snippet TEXT NOT NULL,
     otp TEXT,
     action TEXT NOT NULL,
-    received_at TEXT NOT NULL
+    received_at TEXT NOT NULL,
+    PRIMARY KEY (account, validity, uid)
 );
-CREATE TABLE IF NOT EXISTS mail_rules (
+CREATE TABLE IF NOT EXISTS inbox_rules (
+    account TEXT NOT NULL,
     id INTEGER PRIMARY KEY,
     field TEXT NOT NULL,
-    pattern TEXT NOT NULL,
-    action TEXT NOT NULL
+    pattern TEXT NOT NULL COLLATE NOCASE,
+    action TEXT NOT NULL,
+    UNIQUE(account, field, pattern)
 );
 ";
 
@@ -99,23 +112,6 @@ pub fn open_database(path: &Path) -> Result<Connection> {
             [],
         )?;
     }
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS mail_messages (
-            uid INTEGER PRIMARY KEY,
-            sender TEXT NOT NULL,
-            subject TEXT NOT NULL,
-            snippet TEXT NOT NULL,
-            otp TEXT,
-            action TEXT NOT NULL,
-            received_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS mail_rules (
-            id INTEGER PRIMARY KEY,
-            field TEXT NOT NULL,
-            pattern TEXT NOT NULL,
-            action TEXT NOT NULL
-        );",
-    )?;
     Ok(conn)
 }
 
@@ -141,11 +137,11 @@ mod tests {
         let conn = open_database(&path).unwrap();
         let tables: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events', 'calendar_reminders', 'mail_messages', 'mail_rules')",
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events', 'calendar_reminders', 'inbox_messages', 'inbox_rules', 'inbox_cursors')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 6);
+        assert_eq!(tables, 7);
     }
 }

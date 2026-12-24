@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::pki_types::ServerName;
@@ -90,13 +90,22 @@ impl ImapClient {
         Ok(())
     }
 
-    pub fn select_inbox(&mut self) -> Result<()> {
-        self.command("SELECT INBOX")?;
-        Ok(())
+    pub fn select_inbox(&mut self) -> Result<u32> {
+        self.command("SELECT INBOX")?
+            .iter()
+            .find_map(|line| {
+                let upper = String::from_utf8_lossy(line).to_ascii_uppercase();
+                let value = upper.strip_prefix("* OK [UIDVALIDITY ")?.split_once(']')?.0;
+                value.parse::<u32>().ok().filter(|id| *id != 0)
+            })
+            .ok_or_else(|| Error::msg("The mail server did not identify the inbox generation."))
     }
 
-    pub fn uid_search_all(&mut self) -> Result<Vec<u32>> {
-        let lines = self.command("UID SEARCH ALL")?;
+    pub fn uid_search_after(&mut self, after: u32) -> Result<Vec<u32>> {
+        let Some(first) = after.checked_add(1) else {
+            return Ok(Vec::new());
+        };
+        let lines = self.command(&format!("UID SEARCH UID {first}:*"))?;
         let mut uids = Vec::new();
         for line in lines {
             let text = String::from_utf8_lossy(&line);
@@ -108,6 +117,10 @@ impl ImapClient {
                 }
             }
         }
+        // A reversed IMAP range can also match the highest existing UID.
+        uids.retain(|uid| *uid > after);
+        uids.sort_unstable();
+        uids.dedup();
         Ok(uids)
     }
 
@@ -115,7 +128,9 @@ impl ImapClient {
         let lines = self.command(&format!("UID FETCH {uid} (UID INTERNALDATE BODY.PEEK[])"))?;
         for line in lines {
             if let Some(fetched) = parse_fetch(&line) {
-                return Ok(fetched);
+                if fetched.uid == uid {
+                    return Ok(fetched);
+                }
             }
         }
         Err(Error::msg(
@@ -128,6 +143,9 @@ impl ImapClient {
     }
 
     fn command(&mut self, command: &str) -> Result<Vec<Vec<u8>>> {
+        if command.contains(['\r', '\n', '\0']) {
+            return Err(Error::msg("A mail command contains invalid characters."));
+        }
         self.tag += 1;
         let tag = format!("A{:03}", self.tag);
         let line = format!("{tag} {command}\r\n");
@@ -153,7 +171,11 @@ impl ImapClient {
                 continue;
             }
             if text.starts_with(&format!("{tag} ")) {
-                if text.contains(" OK") {
+                if text
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("OK"))
+                {
                     return Ok(collected);
                 }
                 return Err(Error::msg("The mail server refused the request."));
@@ -228,7 +250,10 @@ fn parse_fetch(bytes: &[u8]) -> Option<Fetched> {
 
 fn capture_number(text: &str, label: &str) -> Option<u32> {
     let at = text.find(label)? + label.len();
-    let digits: String = text[at..].chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    let digits: String = text[at..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect();
     digits.parse().ok()
 }
 
@@ -267,12 +292,9 @@ fn find_body_marker(text: &str) -> Option<usize> {
 }
 
 fn tls_stream(host: &str, tcp: TcpStream) -> Result<StreamOwned<ClientConnection, TcpStream>> {
-    ensure_crypto();
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("tls versions")
+    let config = ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();
     let name = ServerName::try_from(host.to_string())
@@ -280,11 +302,4 @@ fn tls_stream(host: &str, tcp: TcpStream) -> Result<StreamOwned<ClientConnection
     let conn = ClientConnection::new(Arc::new(config), name)
         .map_err(|_| Error::msg("Could not start a secure mail connection."))?;
     Ok(StreamOwned::new(conn, tcp))
-}
-
-pub(crate) fn ensure_crypto() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let _ = rustls::crypto::CryptoProvider::install_default(rustls::crypto::ring::default_provider());
-    });
 }

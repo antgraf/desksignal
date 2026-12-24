@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 type MailMessage = {
@@ -20,6 +20,7 @@ type MailRule = {
 
 type MailSnapshot = {
   connected: boolean;
+  hasSavedCredentials: boolean;
   waitingForGoogle: boolean;
   email: string | null;
   detail: string | null;
@@ -34,39 +35,60 @@ export function MailView() {
   const [clientSecret, setClientSecret] = useState("");
   const [appPassword, setAppPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function load() {
-    try {
-      const next = await invoke<MailSnapshot>("mail_snapshot");
-      setMail(next);
-      if (next.email) setEmail((current) => current || next.email || "");
-    } catch (err) {
-      setError(String(err));
-    }
-  }
+  const [copied, setCopied] = useState(false);
+  const [operation, setOperation] = useState({ busy: false });
+  const { busy } = operation;
+  const [snapshotFailed, setSnapshotFailed] = useState(false);
+  const revision = useRef(0);
 
   useEffect(() => {
+    if (busy) return;
+    const current = ++revision.current;
+    let timer: number;
+    async function load() {
+      try {
+        const next = await invoke<MailSnapshot>("mail_snapshot");
+        if (revision.current !== current) return;
+        setSnapshotFailed(false);
+        setMail(next);
+        if (next.email) setEmail((value) => value || next.email || "");
+      } catch {
+        if (revision.current !== current) return;
+        setSnapshotFailed(true);
+        setMail(null);
+      }
+      timer = window.setTimeout(load, 1500);
+    }
     void load();
-    const timer = window.setInterval(() => void load(), 1500);
-    return () => window.clearInterval(timer);
-  }, []);
+    return () => {
+      ++revision.current;
+      window.clearTimeout(timer);
+    };
+  }, [operation]);
 
   async function run(action: () => Promise<void>) {
-    setBusy(true);
+    // Invalidate a pending read before a command can change the account.
+    ++revision.current;
+    setOperation({ busy: true });
+    setError(null);
+    setCopied(false);
     try {
       await action();
-      setError(null);
-      await load();
     } catch (err) {
       setError(String(err));
     } finally {
-      setBusy(false);
+      // Restart reads even if React batched the start and end of a fast command.
+      setOperation({ busy: false });
     }
   }
 
+  function clearSecrets() {
+    setClientSecret("");
+    setAppPassword("");
+  }
+
   async function connectOauth() {
+    clearSecrets();
     await run(async () => {
       await invoke("mail_save_client", { email, clientId, clientSecret });
       await invoke("mail_begin_oauth");
@@ -74,19 +96,24 @@ export function MailView() {
   }
 
   async function connectPassword() {
+    clearSecrets();
     await run(async () => {
       await invoke("mail_connect_app_password", { email, password: appPassword });
     });
   }
 
   async function refresh() {
+    clearSecrets();
     await run(async () => {
-      const next = await invoke<MailSnapshot>("mail_refresh");
-      setMail(next);
+      await invoke("mail_refresh");
     });
   }
 
   async function disconnect() {
+    clearSecrets();
+    setMail(null);
+    setEmail("");
+    setClientId("");
     await run(async () => {
       await invoke("mail_disconnect");
     });
@@ -94,21 +121,34 @@ export function MailView() {
 
   async function addRule(sender: string, action: string) {
     await run(async () => {
-      await invoke("mail_one_click_rule", { sender, action });
+      await invoke("mail_one_click_rule", { account: mail?.email, sender, action });
     });
   }
 
   async function removeRule(id: number) {
     await run(async () => {
-      await invoke("mail_delete_rule", { id });
+      await invoke("mail_delete_rule", { account: mail?.email, id });
     });
   }
 
   async function copyOtp(code: string) {
-    await navigator.clipboard.writeText(code);
-    setCopied(code);
-    window.setTimeout(() => setCopied(null), 1500);
+    const current = revision.current;
+    try {
+      await navigator.clipboard.writeText(code);
+      if (current !== revision.current) return;
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      if (current === revision.current) setError("Couldn't copy the code. Select and copy it manually.");
+    }
   }
+
+  let status = "Not connected";
+  if (snapshotFailed) status = "Can't read Gmail status. Retrying…";
+  else if (!mail) status = "Checking Gmail status…";
+  else if (mail.waitingForGoogle) status = "Waiting for Google sign-in";
+  else if (mail.connected && mail.email) status = `Connected as ${mail.email}`;
+  else if (busy) status = "Connecting to Gmail…";
 
   return (
     <>
@@ -118,137 +158,151 @@ export function MailView() {
           Bring your own Google desktop OAuth client. Tokens stay in the OS secret store. DeskSignal reads
           Gmail over IMAP and does not log message bodies.
         </p>
-        <p>
-          {mail?.connected
-            ? `Connected as ${mail.email ?? "Gmail"}`
-            : mail?.waitingForGoogle
-              ? "Waiting for Google sign-in"
-              : "Not connected"}
-        </p>
+        <p role="status">{status}</p>
+        {error ? <p role="alert" className="error">{error}</p> : null}
         {mail?.detail ? <p className="muted">{mail.detail}</p> : null}
-        {!mail?.connected ? (
+        {mail && !mail.connected && !mail.waitingForGoogle && !mail.hasSavedCredentials ? (
           <>
             <label>
               Gmail address
-              <input type="text" value={email} onChange={(event) => setEmail(event.target.value)} />
+              <input type="text" disabled={busy} value={email} onChange={(event) => setEmail(event.target.value)} />
             </label>
             <label>
               OAuth client ID
-              <input type="text" value={clientId} onChange={(event) => setClientId(event.target.value)} />
+              <input type="text" disabled={busy} value={clientId} onChange={(event) => setClientId(event.target.value)} />
             </label>
             <label>
               OAuth client secret
               <input
-                type="text"
+                type="password"
+                autoComplete="off"
+                disabled={busy}
                 value={clientSecret}
                 onChange={(event) => setClientSecret(event.target.value)}
               />
             </label>
             <div className="row">
-              <button type="button" disabled={busy} onClick={() => void connectOauth()}>
+              <button
+                type="button"
+                disabled={busy || !email.trim() || !clientId.trim() || !clientSecret.trim()}
+                onClick={() => void connectOauth()}
+              >
                 Connect with Google
               </button>
             </div>
             <label>
               App password fallback
               <input
-                type="text"
+                type="password"
+                autoComplete="off"
+                disabled={busy}
                 value={appPassword}
                 onChange={(event) => setAppPassword(event.target.value)}
               />
             </label>
             <div className="row">
-              <button type="button" className="secondary" disabled={busy} onClick={() => void connectPassword()}>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy || !email.trim() || !appPassword.trim()}
+                onClick={() => void connectPassword()}
+              >
                 Connect with app password
               </button>
             </div>
           </>
-        ) : (
+        ) : null}
+        {mail && (mail.connected || mail.waitingForGoogle || mail.email || mail.hasSavedCredentials) ? (
           <div className="row">
-            <button type="button" disabled={busy} onClick={() => void refresh()}>
-              Refresh mail
-            </button>
+            {!mail.waitingForGoogle && (mail.connected || mail.hasSavedCredentials) ? (
+              <button type="button" disabled={busy} onClick={() => void refresh()}>
+                {mail.connected ? "Refresh mail" : "Retry saved sign-in"}
+              </button>
+            ) : null}
             <button type="button" className="secondary" disabled={busy} onClick={() => void disconnect()}>
-              Disconnect Gmail
+              {mail.waitingForGoogle ? "Cancel sign-in" : "Disconnect Gmail"}
             </button>
           </div>
-        )}
+        ) : null}
       </section>
 
-      <section className="card">
-        <h2>Inbox</h2>
-        {mail?.messages.length ? (
-          <ul className="list">
-            {mail.messages.map((message) => (
-              <li key={message.uid} className="incoming">
-                <strong>{message.sender}</strong>
-                <div>{message.subject}</div>
-                <span className="muted">{message.snippet}</span>
-                <div className="muted">{message.action}</div>
-                {message.otp ? (
-                  <div className="row">
-                    <span className="otp">{message.otp}</span>
-                    <button type="button" disabled={busy} onClick={() => void copyOtp(message.otp!)}>
-                      Copy code
+      {mail?.connected && mail.email && !mail.waitingForGoogle ? (
+        <>
+          <section className="card">
+            <h2>Inbox</h2>
+            {mail?.messages.length ? (
+              <ul className="list">
+                {mail.messages.map((message) => (
+                  <li key={message.uid} className="incoming">
+                    <strong>{message.sender}</strong>
+                    <div>{message.subject}</div>
+                    <span className="muted">{message.snippet}</span>
+                    <div className="muted">{message.action}</div>
+                    {message.otp ? (
+                      <div className="row">
+                        <span className="otp">{message.otp}</span>
+                        <button type="button" disabled={busy} onClick={() => void copyOtp(message.otp!)}>
+                          Copy code
+                        </button>
+                      </div>
+                    ) : null}
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void addRule(message.sender, "silence")}
+                      >
+                        Silence sender
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void addRule(message.sender, "notify")}
+                      >
+                        Always notify
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void addRule(message.sender, "otp")}
+                      >
+                        Treat as code
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">No Gmail messages stored yet.</p>
+            )}
+            {copied ? <p role="status" className="muted">Code copied.</p> : null}
+          </section>
+
+          <section className="card">
+            <h2>Mail rules</h2>
+            {mail?.rules.length ? (
+              <ul className="list">
+                {mail.rules.map((rule) => (
+                  <li key={rule.id} className="row">
+                    <span>
+                      {rule.action} {rule.field} {rule.pattern}
+                    </span>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => void removeRule(rule.id)}>
+                      Remove
                     </button>
-                  </div>
-                ) : null}
-                <div className="row">
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void addRule(message.sender, "silence")}
-                  >
-                    Silence sender
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void addRule(message.sender, "notify")}
-                  >
-                    Always notify
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void addRule(message.sender, "otp")}
-                  >
-                    Treat as code
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">No Gmail messages stored yet.</p>
-        )}
-        {copied ? <p className="muted">Copied {copied}.</p> : null}
-      </section>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">One-click Silence, Always notify, or Treat as code adds a rule here.</p>
+            )}
+          </section>
 
-      <section className="card">
-        <h2>Mail rules</h2>
-        {mail?.rules.length ? (
-          <ul className="list">
-            {mail.rules.map((rule) => (
-              <li key={rule.id} className="row">
-                <span>
-                  {rule.action} {rule.field} {rule.pattern}
-                </span>
-                <button type="button" className="secondary" disabled={busy} onClick={() => void removeRule(rule.id)}>
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">One-click Silence, Always notify, or Treat as code adds a rule here.</p>
-        )}
-      </section>
-
-      {error ? <p className="error">{error}</p> : null}
+        </>
+      ) : null}
     </>
   );
 }

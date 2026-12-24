@@ -11,6 +11,7 @@ pub struct GmailConnector {
     port: u16,
     tls: bool,
     client: Option<ImapClient>,
+    uid_validity: u32,
 }
 
 impl GmailConnector {
@@ -24,6 +25,7 @@ impl GmailConnector {
             port,
             tls,
             client: None,
+            uid_validity: 0,
         }
     }
 
@@ -31,28 +33,33 @@ impl GmailConnector {
         self.disconnect();
         let mut client = ImapClient::connect(&self.host, self.port, self.tls)?;
         client.authenticate(auth)?;
-        client.select_inbox()?;
+        self.uid_validity = client.select_inbox()?;
         self.client = Some(client);
         Ok(())
     }
 
     pub fn list_recent(&mut self, limit: u32) -> Result<Vec<MailMessage>> {
-        let uids = self.client_mut()?.uid_search_all()?;
+        let uids = self.client_mut()?.uid_search_after(0)?;
         let start = uids.len().saturating_sub(limit as usize);
         self.fetch_uids(&uids[start..])
     }
 
     pub fn fetch_since(&mut self, after_uid: u32) -> Result<Vec<MailMessage>> {
-        let uids: Vec<u32> = self
-            .client_mut()?
-            .uid_search_all()?
-            .into_iter()
-            .filter(|uid| *uid > after_uid)
-            .collect();
+        self.fetch_page(after_uid, usize::MAX)
+    }
+
+    pub fn fetch_page(&mut self, after_uid: u32, limit: usize) -> Result<Vec<MailMessage>> {
+        let mut uids = self.client_mut()?.uid_search_after(after_uid)?;
+        uids.truncate(limit);
         self.fetch_uids(&uids)
     }
 
+    pub fn uid_validity(&self) -> u32 {
+        self.uid_validity
+    }
+
     pub fn disconnect(&mut self) {
+        self.uid_validity = 0;
         if let Some(mut client) = self.client.take() {
             client.logout();
         }

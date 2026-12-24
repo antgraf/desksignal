@@ -36,6 +36,14 @@ pub struct GmailConnector {
 }
 
 impl GmailConnector {
+    pub fn uid_validity(&self) -> u32 {
+        self.inner.uid_validity()
+    }
+
+    pub fn fetch_page(&mut self, after_uid: u32, limit: usize) -> Result<Vec<MailMessage>> {
+        self.inner.fetch_page(after_uid, limit)
+    }
+
     pub fn gmail() -> Self {
         Self {
             inner: Gmail::gmail(),

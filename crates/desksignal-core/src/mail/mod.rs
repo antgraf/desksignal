@@ -22,8 +22,8 @@ pub use otp::extract_otp;
 pub use rules::{MailRule, MailRuleAction};
 pub use runtime::{MailRuntime, MailSnapshot};
 pub use store::{
-    delete_mail_rule, list_mail_messages, list_mail_rules, reapply_rules as reapply_mail_rules, save_mail_rule,
-    StoredMailMessage,
+    delete_mail_rule, list_mail_messages, list_mail_rules, reapply_rules as reapply_mail_rules,
+    save_mail_rule, StoredMailMessage,
 };
 #[allow(unused_imports)]
 pub use xoauth2::xoauth2_response;

@@ -1,8 +1,8 @@
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use rand::RngCore;
@@ -44,6 +44,7 @@ pub struct PendingOAuth {
     pub redirect_uri: String,
     pub verifier: String,
     result: Receiver<Result<String>>,
+    _keep_alive: mpsc::Sender<()>,
 }
 
 impl PendingOAuth {
@@ -75,12 +76,19 @@ impl OauthWizard {
         Self { endpoints }
     }
 
-    pub fn save_client(secrets: &dyn SecretStore, email: &str, client_id: &str, client_secret: &str) -> Result<()> {
+    pub fn save_client(
+        secrets: &dyn SecretStore,
+        email: &str,
+        client_id: &str,
+        client_secret: &str,
+    ) -> Result<()> {
         let email = email.trim();
         let client_id = client_id.trim();
         let client_secret = client_secret.trim();
         if !email.contains('@') || client_id.is_empty() || client_secret.is_empty() {
-            return Err(Error::msg("Enter the Gmail address, client ID, and client secret."));
+            return Err(Error::msg(
+                "Enter the Gmail address, client ID, and client secret.",
+            ));
         }
         secrets.set(SECRET_EMAIL, email)?;
         secrets.set(SECRET_CLIENT_ID, client_id)?;
@@ -91,9 +99,7 @@ impl OauthWizard {
     pub fn save_app_password(secrets: &dyn SecretStore, email: &str, password: &str) -> Result<()> {
         let email = email.trim();
         let password = password.trim();
-        if !email.contains('@') || password.is_empty() {
-            return Err(Error::msg("Enter the Gmail address and the app password."));
-        }
+        validate_app_password(email, password)?;
         secrets.set(SECRET_EMAIL, email)?;
         secrets.set(SECRET_APP_PASSWORD, password)?;
         Ok(())
@@ -123,8 +129,9 @@ impl OauthWizard {
             urlencoding(&state),
         );
         let (tx, rx) = mpsc::channel();
+        let (keep_alive, cancelled) = mpsc::channel();
         thread::spawn(move || {
-            let outcome = wait_for_code(listener, &state);
+            let outcome = wait_for_code(listener, &state, cancelled);
             let _ = tx.send(outcome);
         });
         // The verifier is kept by finishing the exchange in `finish`, which re-reads it from the pending struct.
@@ -133,6 +140,7 @@ impl OauthWizard {
             redirect_uri,
             verifier,
             result: rx,
+            _keep_alive: keep_alive,
         })
     }
 
@@ -171,12 +179,15 @@ impl OauthWizard {
         .map_err(|_| Error::msg("Could not finish Google sign-in."))?;
         store_tokens(
             secrets,
-            serde_json::from_str(&body).map_err(|_| Error::msg("Google sign-in returned an unreadable reply."))?,
+            serde_json::from_str(&body)
+                .map_err(|_| Error::msg("Google sign-in returned an unreadable reply."))?,
         )
     }
 
     pub fn refresh_if_needed(&self, secrets: &dyn SecretStore) -> Result<String> {
-        if let (Some(token), Some(expires)) = (secrets.get(SECRET_ACCESS)?, secrets.get(SECRET_EXPIRES)?) {
+        if let (Some(token), Some(expires)) =
+            (secrets.get(SECRET_ACCESS)?, secrets.get(SECRET_EXPIRES)?)
+        {
             if expires.parse::<u64>().unwrap_or(0) > now_secs() + 60 {
                 return Ok(token);
             }
@@ -206,7 +217,8 @@ impl OauthWizard {
         .map_err(|_| Error::msg("Could not refresh the Gmail sign-in."))?;
         store_tokens(
             secrets,
-            serde_json::from_str(&body).map_err(|_| Error::msg("Google sign-in returned an unreadable reply."))?,
+            serde_json::from_str(&body)
+                .map_err(|_| Error::msg("Google sign-in returned an unreadable reply."))?,
         )?;
         secrets
             .get(SECRET_ACCESS)?
@@ -226,16 +238,32 @@ pub fn has_refresh_token(secrets: &dyn SecretStore) -> Result<bool> {
     Ok(secrets.get(SECRET_REFRESH)?.is_some())
 }
 
-pub fn clear_mail_secrets(secrets: &dyn SecretStore) -> Result<()> {
+pub fn validate_app_password(email: &str, password: &str) -> Result<()> {
+    if !email.trim().contains('@')
+        || password.trim().is_empty()
+        || email.contains(['\r', '\n', '\0'])
+        || password.contains(['\r', '\n', '\0'])
+    {
+        return Err(Error::msg("Enter the Gmail address and the app password."));
+    }
+    Ok(())
+}
+
+pub fn clear_mail_auth(secrets: &dyn SecretStore) -> Result<()> {
     for name in [
-        SECRET_EMAIL,
-        SECRET_CLIENT_ID,
-        SECRET_CLIENT_SECRET,
         SECRET_REFRESH,
         SECRET_ACCESS,
         SECRET_EXPIRES,
         SECRET_APP_PASSWORD,
     ] {
+        secrets.delete(name)?;
+    }
+    Ok(())
+}
+
+pub fn clear_mail_secrets(secrets: &dyn SecretStore) -> Result<()> {
+    clear_mail_auth(secrets)?;
+    for name in [SECRET_EMAIL, SECRET_CLIENT_ID, SECRET_CLIENT_SECRET] {
         secrets.delete(name)?;
     }
     Ok(())
@@ -257,53 +285,84 @@ fn store_tokens(secrets: &dyn SecretStore, tokens: TokenResponse) -> Result<()> 
     Ok(())
 }
 
-fn wait_for_code(listener: TcpListener, expected_state: &str) -> Result<String> {
+fn wait_for_code(
+    listener: TcpListener,
+    expected_state: &str,
+    cancelled: Receiver<()>,
+) -> Result<String> {
     listener
-        .set_nonblocking(false)
+        .set_nonblocking(true)
         .map_err(|_| Error::msg("Could not wait for Google sign-in."))?;
-    let (mut stream, _) = listener
-        .accept()
-        .map_err(|_| Error::msg("Google sign-in did not return to DeskSignal."))?;
-    let mut buf = vec![0u8; 4096];
-    let n = stream.read(&mut buf).unwrap_or(0);
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let path = request
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .unwrap_or("/");
-    let query = path.split_once('?').map(|(_, query)| query).unwrap_or("");
-    let mut code = None;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        if Instant::now() >= deadline {
+            return Err(Error::msg("Google sign-in timed out."));
+        }
+        let (mut stream, _) = match listener.accept() {
+            Ok(pair) => pair,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                if !matches!(
+                    cancelled.recv_timeout(Duration::from_millis(100)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    return Err(Error::msg("Google sign-in was cancelled."));
+                }
+                continue;
+            }
+            Err(_) => return Err(Error::msg("Google sign-in did not return to DeskSignal.")),
+        };
+        let timeout = Some(Duration::from_secs(3));
+        if stream.set_nonblocking(false).is_err()
+            || stream.set_read_timeout(timeout).is_err()
+            || stream.set_write_timeout(timeout).is_err()
+        {
+            continue;
+        }
+        let mut line = String::new();
+        let mut reader = BufReader::new(&stream).take(8192);
+        if reader.read_line(&mut line).is_err() || !line.ends_with('\n') {
+            continue;
+        }
+        let result = callback(&line, expected_state);
+        let (status, body) = match &result {
+            Some(Ok(_)) => ("200 OK", "Return to DeskSignal to verify Gmail sign-in."),
+            Some(Err(_)) => (
+                "400 Bad Request",
+                "DeskSignal could not finish Gmail sign-in.",
+            ),
+            None => ("400 Bad Request", "Invalid Gmail sign-in callback."),
+        };
+        let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        if let Some(result) = result {
+            return result;
+        }
+    }
+}
+
+// Ignore unrelated loopback requests (for example, browser favicon fetches).
+fn callback(line: &str, expected_state: &str) -> Option<Result<String>> {
+    let query = line.strip_prefix("GET /?")?.split_whitespace().next()?;
     let mut state = None;
-    let mut error = None;
-    for pair in query.split('&') {
-        let mut parts = pair.splitn(2, '=');
-        let key = parts.next().unwrap_or("");
-        let value = urldecode(parts.next().unwrap_or(""));
-        match key {
-            "code" => code = Some(value),
+    let mut code = None;
+    let mut denied = false;
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        match key.as_ref() {
+            "code" => code = Some(value.into_owned()),
             "state" => state = Some(value),
-            "error" => error = Some(value),
+            "error" => denied = true,
             _ => {}
         }
     }
-    let body = if error.is_some() {
-        "DeskSignal could not finish Gmail sign-in. You can close this tab."
-    } else {
-        "Gmail is connected. You can close this tab and return to DeskSignal."
-    };
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes());
-    if let Some(error) = error {
-        return Err(Error::msg(format!("Google sign-in was not approved ({error}).")));
-    }
     if state.as_deref() != Some(expected_state) {
-        return Err(Error::msg("Google sign-in returned an unexpected state."));
+        return None;
     }
-    code.ok_or_else(|| Error::msg("Google sign-in did not return a code."))
+    if denied {
+        return Some(Err(Error::msg("Google sign-in was not approved.")));
+    }
+    Some(
+        code.filter(|code| !code.is_empty())
+            .ok_or_else(|| Error::msg("Google sign-in did not return a code.")),
+    )
 }
 
 fn pkce_challenge(verifier: &str) -> String {
@@ -328,39 +387,34 @@ fn urlencoding(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
     out
 }
 
-fn urldecode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&value[i + 1..i + 3], 16) {
-                out.push(byte);
-                i += 3;
-                continue;
-            }
-        }
-        if bytes[i] == b'+' {
-            out.push(b' ');
-        } else {
-            out.push(bytes[i]);
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ports::MemoryPorts;
+
+    #[test]
+    fn rejects_unrelated_callbacks_and_checks_state_before_accepting_a_code() {
+        assert!(callback("GET /favicon.ico HTTP/1.1", "ok").is_none());
+        assert!(callback("GET /?state=wrong&code=123 HTTP/1.1", "ok").is_none());
+        assert!(callback("GET /?state=ok&error=denied HTTP/1.1", "ok")
+            .unwrap()
+            .is_err());
+        assert_eq!(
+            callback("GET /?code=x%2By&state=ok HTTP/1.1", "ok")
+                .unwrap()
+                .unwrap(),
+            "x+y"
+        );
+    }
 
     #[test]
     fn pkce_challenge_is_s256() {
@@ -373,7 +427,13 @@ mod tests {
     fn saves_client_in_the_secret_store_only() {
         let secrets = MemoryPorts::default();
         OauthWizard::save_client(&secrets, "me@gmail.com", "client", "secret").unwrap();
-        assert_eq!(secrets.get(SECRET_CLIENT_SECRET).unwrap().as_deref(), Some("secret"));
-        assert_eq!(stored_email(&secrets).unwrap().as_deref(), Some("me@gmail.com"));
+        assert_eq!(
+            secrets.get(SECRET_CLIENT_SECRET).unwrap().as_deref(),
+            Some("secret")
+        );
+        assert_eq!(
+            stored_email(&secrets).unwrap().as_deref(),
+            Some("me@gmail.com")
+        );
     }
 }

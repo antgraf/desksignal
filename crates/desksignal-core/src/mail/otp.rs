@@ -18,7 +18,10 @@ fn google_style(text: &str) -> Option<String> {
     let mut search = 0;
     while let Some(rel) = lower[search..].find("g-") {
         let start = search + rel + 2;
-        let digits: String = text[start..].chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        let digits: String = text[start..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
         if digits.len() == 6 {
             let end = start + 6;
             let before_ok = start == 2 || !bytes[start - 3].is_ascii_alphanumeric();
@@ -91,7 +94,14 @@ fn digits_nearby(text: &str) -> Option<String> {
 }
 
 fn digits_before(text: &str) -> Option<String> {
-    let window: String = text.chars().rev().take(48).collect::<String>().chars().rev().collect();
+    let window: String = text
+        .chars()
+        .rev()
+        .take(48)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
     let mut last = None;
     let mut current = String::new();
     for ch in window.chars() {

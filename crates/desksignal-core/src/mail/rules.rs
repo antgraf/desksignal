@@ -54,15 +54,22 @@ impl MailRule {
     }
 
     pub fn matches(&self, sender: &str, subject: &str) -> bool {
-        let haystack = match self.field.as_str() {
-            "subject" => subject.to_ascii_lowercase(),
-            _ => sender_address(sender),
-        };
-        haystack.contains(&self.pattern.to_ascii_lowercase())
+        match self.field.as_str() {
+            "subject" => subject
+                .to_ascii_lowercase()
+                .contains(&self.pattern.to_ascii_lowercase()),
+            "from" => sender_address(sender).eq_ignore_ascii_case(&self.pattern),
+            _ => false,
+        }
     }
 }
 
-pub fn decide(sender: &str, subject: &str, otp: Option<&str>, rules: &[MailRule]) -> MailRuleAction {
+pub fn decide(
+    sender: &str,
+    subject: &str,
+    otp: Option<&str>,
+    rules: &[MailRule],
+) -> MailRuleAction {
     for rule in rules {
         if rule.matches(sender, subject) {
             return rule.action;
@@ -81,8 +88,10 @@ mod tests {
 
     #[test]
     fn one_click_silences_that_sender() {
-        let rule = MailRule::one_click("Deals <promo@shop.example>", MailRuleAction::Silence).unwrap();
+        let rule =
+            MailRule::one_click("Deals <promo@shop.example>", MailRuleAction::Silence).unwrap();
         assert!(rule.matches("Promo <promo@shop.example>", "Sale"));
+        assert!(!rule.matches("bookpromo@shop.example", "Sale"));
         assert!(!rule.matches("Bank <otp@bank.example>", "Code"));
         assert_eq!(
             decide("Deals <promo@shop.example>", "Sale", None, &[rule]),
@@ -93,6 +102,9 @@ mod tests {
     #[test]
     fn unlabeled_mail_notifies_and_a_code_is_otp() {
         assert_eq!(decide("a@b.c", "Hello", None, &[]), MailRuleAction::Notify);
-        assert_eq!(decide("a@b.c", "Hello", Some("123456"), &[]), MailRuleAction::Otp);
+        assert_eq!(
+            decide("a@b.c", "Hello", Some("123456"), &[]),
+            MailRuleAction::Otp
+        );
     }
 }
