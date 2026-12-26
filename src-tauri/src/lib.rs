@@ -8,12 +8,12 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use desksignal_core::{
-    app_data_dir, database_path, fire_due_reminders, insert_reminder, list_reminders,
-    list_sms_events, load_oauth_client, load_settings, reminder_fire_at, resolve_helper_path,
-    save_oauth_client, save_settings, triage_sms, utc_now_rfc3339, AssistantRuntime, Autostart,
+    app_data_dir, create_with_reminder, database_path, fire_due_reminders, list_reminders,
+    list_sms_events, load_oauth_client, load_settings, resolve_helper_path, save_settings,
+    schedule_event_reminder, utc_now_rfc3339, AssistantRuntime, Autostart, CalendarCreation,
     CalendarEvent, CalendarProvider, CalendarReminder, Conversation, FilterEngine, GoogleCalendar,
     GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, MailRuntime, NewCalendarEvent,
-    NewReminder, Notifier, SendResult, Settings, SmsMessage, StoredSmsEvent, Tray,
+    Notifier, SendResult, Settings, SmsMessage, SmsStorage, StoredSmsEvent, Tray,
 };
 use rusqlite::Connection;
 use tauri::menu::{Menu, MenuItem};
@@ -30,6 +30,7 @@ pub(crate) struct AppState {
     pub(crate) db: Mutex<Connection>,
     pub(crate) settings: Arc<Mutex<Settings>>,
     helper: HelperSupervisor,
+    sms_storage: SmsStorage,
     tray: TauriTray,
     autostart: TauriAutostart,
     pub(crate) notifier: TauriNotifier,
@@ -57,6 +58,7 @@ struct Snapshot {
     launch_at_login: bool,
     data_dir: String,
     events: Vec<StoredSmsEvent>,
+    sms_storage_warning: Option<String>,
 }
 
 fn current_exe_dir() -> Option<PathBuf> {
@@ -99,13 +101,16 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
     let data_dir = app_data_dir()
         .map(|path| path.display().to_string())
         .unwrap_or_default();
-    let events = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|_| "The database is unavailable.".to_string())?;
-        list_sms_events(&db, 30).map_err(|err| err.to_string())?
-    };
+    let mut sms_storage_warning = state.sms_storage.warning();
+    let events = state
+        .db
+        .lock()
+        .ok()
+        .and_then(|db| list_sms_events(&db, 30).ok())
+        .unwrap_or_else(|| {
+            sms_storage_warning.get_or_insert_with(|| "Incoming history is unavailable.".into());
+            Vec::new()
+        });
     publish_tray(&state);
     Ok(Snapshot {
         settings,
@@ -113,6 +118,7 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
         launch_at_login,
         data_dir,
         events,
+        sms_storage_warning,
     })
 }
 
@@ -152,24 +158,26 @@ fn list_conversations(state: State<AppState>) -> Result<Vec<Conversation>, Strin
 #[tauri::command]
 fn list_messages(
     state: State<AppState>,
+    account_path: String,
     conversation_id: String,
 ) -> Result<Vec<SmsMessage>, String> {
     state
         .helper
-        .list_messages(&conversation_id, 25)
+        .list_messages(&account_path, &conversation_id, 25)
         .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
 fn send_reply(
     state: State<AppState>,
+    account_path: String,
     conversation_id: String,
     text: String,
 ) -> Result<SendResult, String> {
     // One attempt only. An `unknown` result is returned to the UI and is not sent again here.
     state
         .helper
-        .send(&conversation_id, &text)
+        .send(&account_path, &conversation_id, &text)
         .map_err(|err| err.to_string())
 }
 
@@ -249,15 +257,7 @@ fn save_calendar_client(
     client_id: String,
     client_secret: String,
 ) -> Result<(), String> {
-    let secret = if client_secret.trim().is_empty() {
-        load_oauth_client(state.secrets.as_ref())
-            .map_err(|err| err.to_string())?
-            .map(|client| client.client_secret)
-            .unwrap_or_default()
-    } else {
-        client_secret
-    };
-    save_oauth_client(state.secrets.as_ref(), &client_id, &secret).map_err(|err| err.to_string())
+    state.calendar.save_client(&client_id, &client_secret).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -294,33 +294,29 @@ fn create_calendar_event(
     start: String,
     end: String,
     reminder_minutes: i64,
-) -> Result<CalendarEvent, String> {
-    let created = state
-        .calendar
-        .create_event(&NewCalendarEvent {
+) -> Result<CalendarCreation, String> {
+    create_with_reminder(
+        state.calendar.as_ref(),
+        &state.db,
+        NewCalendarEvent {
             title,
             description,
             start,
             end,
-        })
-        .map_err(|err| err.to_string())?;
-    let fire_at =
-        reminder_fire_at(&created.start, reminder_minutes).map_err(|err| err.to_string())?;
-    let db = state
-        .db
-        .lock()
-        .map_err(|_| "The database is unavailable.".to_string())?;
-    insert_reminder(
-        &db,
-        &NewReminder {
-            provider: state.calendar.id().to_string(),
-            event_id: created.id.clone(),
-            title: created.title.clone(),
-            fire_at,
         },
+        reminder_minutes,
     )
-    .map_err(|err| err.to_string())?;
-    Ok(created)
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn retry_calendar_reminder(
+    state: State<AppState>,
+    event: CalendarEvent,
+    reminder_minutes: i64,
+) -> Result<(), String> {
+    schedule_event_reminder(&state.db, state.calendar.id(), &event, reminder_minutes)
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -361,30 +357,17 @@ fn stop_helper(app: &AppHandle) {
 }
 
 fn handle_helper_event(app: &AppHandle, event: HelperEvent) {
-    // The helper can emit before setup finishes managing state.
-    let mut state = app.try_state::<AppState>();
-    for _ in 0..50 {
-        if state.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        state = app.try_state::<AppState>();
-    }
-    let Some(state) = state else {
-        return;
-    };
+    let state = app.state::<AppState>();
     match event {
         HelperEvent::Message(message) => {
-            let triaged = triage_sms(&state.db, &state.filter, &message)
-                .ok()
-                .flatten();
+            let triaged = state.sms_storage.triage(&state.db, &state.filter, &message);
             let _ = state.filter.retry_queue(&state.db);
             let notifications = state
                 .settings
                 .lock()
                 .map(|settings| settings.notifications_enabled)
                 .unwrap_or(false);
-            if let Some(event) = triaged {
+            if let Ok(Some(event)) = triaged {
                 let action = state
                     .db
                     .lock()
@@ -426,12 +409,6 @@ pub fn run() {
             let _ = autostart.set_enabled(settings.launch_at_login);
 
             let (event_tx, event_rx) = mpsc::channel::<HelperEvent>();
-            let event_app = handle.clone();
-            std::thread::spawn(move || {
-                while let Ok(event) = event_rx.recv() {
-                    handle_helper_event(&event_app, event);
-                }
-            });
 
             let settings_handle = Arc::new(Mutex::new(settings.clone()));
             let settings_lookup = Arc::clone(&settings_handle);
@@ -499,6 +476,7 @@ pub fn run() {
                 db: Mutex::new(db),
                 settings: settings_handle,
                 helper,
+                sms_storage: SmsStorage::default(),
                 tray: TauriTray::new(handle.clone()),
                 autostart,
                 notifier: TauriNotifier::new(handle.clone()),
@@ -510,6 +488,13 @@ pub fn run() {
             };
             publish_tray(&state);
             app.manage(state);
+            // Startup events queue until the database and notifier are ready.
+            let event_app = handle.clone();
+            std::thread::spawn(move || {
+                while let Ok(event) = event_rx.recv() {
+                    handle_helper_event(&event_app, event);
+                }
+            });
             start_reminder_loop(handle.clone());
             mail::start_poll(handle);
 
@@ -551,6 +536,7 @@ pub fn run() {
             disconnect_google_calendar,
             list_calendar_events,
             create_calendar_event,
+            retry_calendar_reminder,
             list_calendar_reminders,
             mail::mail_snapshot,
             mail::mail_save_client,

@@ -13,6 +13,7 @@ mod settings;
 mod sms;
 
 pub use calendar::{
+    create_with_reminder, schedule_event_reminder, CalendarCreation,
     clear_tokens, complete_with_code, due_reminders, fire_due_reminders, insert_reminder,
     list_reminders, load_oauth_client, reminder_fire_at, save_oauth_client, stored_refresh_token,
     utc_now_rfc3339, CalendarEvent, CalendarProvider, CalendarReminder, GoogleCalendar,
@@ -27,7 +28,7 @@ pub use chat::{
 };
 pub use db::open_database;
 pub use error::{Error, Result};
-pub use events::{list_sms_events, record_sms_event, set_sms_filter, StoredSmsEvent};
+pub use events::{list_sms_events, record_sms_event, set_sms_filter, SmsStorage, StoredSmsEvent};
 pub use filter::{
     clear_gateway_key, delete_sms_rule, has_gateway_key, list_sms_rules, one_click_sms_rule,
     reapply_sms_rules, redact_for_classifier, save_gateway_key, save_sms_rule, sms_event_id,

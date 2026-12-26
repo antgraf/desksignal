@@ -265,6 +265,42 @@ fn gateway_key_stays_out_of_sqlite() {
 }
 
 #[test]
+fn sms_retry_filters_once_and_preserves_sender_rules() {
+    let (_dir, db) = db();
+    let storage = crate::SmsStorage::default();
+    let fake = Arc::new(FakeEvaluator::answering(silence_confidently()));
+    let engine = FilterEngine::with_evaluator(Arc::new(MemoryPorts::default()), fake.clone());
+    // FAIL retains the trigger's marker so the second insert can succeed.
+    db.lock().unwrap().execute_batch(
+        "CREATE TEMP TABLE attempts (n INTEGER);
+         CREATE TEMP TRIGGER fail_once BEFORE INSERT ON sms_events
+         WHEN NOT EXISTS (SELECT 1 FROM attempts)
+         BEGIN INSERT INTO attempts VALUES (1); SELECT RAISE(FAIL, 'retry'); END;",
+    ).unwrap();
+    let mut message = crate::IncomingMessage {
+        conversation_id: "42".into(),
+        from: "Alex".into(),
+        text: "Weekend offers".into(),
+        source: "notification".into(),
+        received_at: "2026-12-24T12:00:00Z".into(),
+    };
+    let row = storage.triage(&db, &engine, &message).unwrap().unwrap();
+    assert_eq!(row.filter_source, "fake");
+    assert_eq!(row.action, "silence");
+    assert_eq!(storage.warning(), None);
+    assert!(storage.triage(&db, &engine, &message).unwrap().is_none());
+
+    let rule = one_click_sms_rule("Alex", MailRuleAction::Notify).unwrap();
+    save_sms_rule(&db.lock().unwrap(), &rule).unwrap();
+    message.text = "Next offer".into();
+    let row = storage.triage(&db, &engine, &message).unwrap().unwrap();
+    assert_eq!(row.filter_source, "rule");
+    assert_eq!(row.action, "notify");
+    assert_eq!(fake.call_count(), 1);
+    assert_eq!(crate::list_sms_events(&db.lock().unwrap(), 10).unwrap().len(), 2);
+}
+
+#[test]
 fn sms_one_click_rule_round_trip() {
     let (_dir, db) = db();
     let rule = one_click_sms_rule("Alex", MailRuleAction::Silence).unwrap();

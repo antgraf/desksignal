@@ -14,6 +14,28 @@ fn settings_of(state: &AppState) -> Result<Settings, String> {
         .map_err(|_| "Settings are unavailable.".to_string())
 }
 
+fn resolve_account_path(
+    state: &AppState,
+    account_path: &str,
+    conversation_id: &str,
+) -> Result<String, String> {
+    if !account_path.trim().is_empty() {
+        return Ok(account_path.trim().to_string());
+    }
+    let matches: Vec<_> = state
+        .helper
+        .list_conversations(50)
+        .map_err(|err| err.to_string())?
+        .into_iter()
+        .filter(|conversation| conversation.conversation_id == conversation_id)
+        .collect();
+    match matches.as_slice() {
+        [conversation] => Ok(conversation.account_path.clone()),
+        [] => Err("That conversation is not available. Open it in DeskSignal and send from there.".into()),
+        _ => Err("More than one account has that conversation. Open it in DeskSignal and send from there.".into()),
+    }
+}
+
 fn snapshot(state: &AppState) -> Result<AssistantSnapshot, String> {
     let settings = settings_of(state)?;
     state
@@ -111,14 +133,15 @@ pub async fn assistant_confirm_sms(
 ) -> Result<AssistantSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let (conversation_id, text) = state
+        let (account_path, conversation_id, text) = state
             .assistant
             .pending_sms(&id)
             .map_err(|err| err.to_string())?;
+        let account_path = resolve_account_path(&state, &account_path, &conversation_id)?;
         // One attempt only. An `unknown` result is not sent again here.
         let result = state
             .helper
-            .send(&conversation_id, &text)
+            .send(&account_path, &conversation_id, &text)
             .map_err(|err| err.to_string())?;
         let note = if result.status == "unknown" {
             "Not confirmed. It may have been sent. Check the conversation before sending again."

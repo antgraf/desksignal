@@ -29,6 +29,11 @@ This build signs in to Google Messages, stores incoming texts, lists and reads c
 2. Send a short reply.
 3. **Pass:** the phone shows that reply once.
 4. If DeskSignal says **Not confirmed**, check the phone before sending again. It will not resend by itself.
+5. With two test conversations, type an unsent draft in the first, then open the second.
+   Verify the heading names the second recipient and Reply is empty. Switching conversations
+   or losing ready status discards the draft. If a thread fails to load, Reply stays disabled.
+6. Sign out with a draft present. After signing back in, verify the draft is gone.
+   If Incoming reports unsaved messages, check Google Messages for the originals.
 
 ## Sign out
 

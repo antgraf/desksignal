@@ -42,6 +42,7 @@ pub enum PendingAction {
     SendSms {
         id: String,
         conversation_id: String,
+        account_path: String,
         text: String,
     },
 }
@@ -96,6 +97,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 "type": "object",
                 "properties": {
                     "conversationId": { "type": "string" },
+                    "accountPath": { "type": "string" },
                     "text": { "type": "string" }
                 },
                 "required": ["conversationId", "text"]
@@ -256,11 +258,14 @@ fn latest_otp(db: &Mutex<Connection>, mail: &[StoredMailMessage]) -> Result<Opti
 }
 
 fn received_at_key(value: &str) -> i64 {
+    let value = value.trim();
     if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(value) {
         return parsed.timestamp();
     }
-    if let Ok(parsed) = chrono::DateTime::parse_from_str(value, "%d-%b-%Y %H:%M:%S %z") {
-        return parsed.timestamp();
+    for format in ["%d-%b-%Y %H:%M:%S %z", "%e-%b-%Y %H:%M:%S %z"] {
+        if let Ok(parsed) = chrono::DateTime::parse_from_str(value, format) {
+            return parsed.timestamp();
+        }
     }
     0
 }
@@ -318,6 +323,7 @@ fn propose_event(args: &Value, id: &str) -> Result<ToolOutcome> {
 
 fn propose_sms(args: &Value, id: &str) -> Result<ToolOutcome> {
     let conversation_id = string_arg(args, "conversationId");
+    let account_path = string_arg(args, "accountPath");
     let text = string_arg(args, "text");
     if conversation_id.trim().is_empty() {
         return Err(Error::msg(
@@ -334,6 +340,7 @@ fn propose_sms(args: &Value, id: &str) -> Result<ToolOutcome> {
         pending: Some(PendingAction::SendSms {
             id: id.into(),
             conversation_id,
+            account_path,
             text,
         }),
         surfaced: None,

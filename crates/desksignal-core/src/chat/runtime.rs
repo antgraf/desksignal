@@ -11,10 +11,7 @@ use super::openai::OpenAiChat;
 use super::provider::{ChatMessage, ChatProvider, ChatRequest};
 use super::secrets::has_chat_key;
 use super::tools::{execute_tool, tool_specs, PendingAction, SurfacedOtp};
-use crate::calendar::{
-    insert_reminder, reminder_fire_at, CalendarEvent, CalendarProvider, NewCalendarEvent,
-    NewReminder,
-};
+use crate::calendar::{create_with_reminder, CalendarEvent, CalendarProvider, NewCalendarEvent};
 use crate::error::{Error, Result};
 use crate::filter::redact_for_classifier;
 use crate::mail::StoredMailMessage;
@@ -282,32 +279,35 @@ impl AssistantRuntime {
         else {
             return Err(Error::msg("That confirmation is not a calendar event."));
         };
-        let created = calendar.create_event(&NewCalendarEvent {
-            title,
-            description,
-            start,
-            end,
-        })?;
-        let fire_at = reminder_fire_at(&created.start, reminder_minutes)?;
-        insert_reminder(
-            &*db.lock().expect("database lock"),
-            &NewReminder {
-                provider: calendar.id().to_string(),
-                event_id: created.id.clone(),
-                title: created.title.clone(),
-                fire_at,
+        let created = create_with_reminder(
+            calendar,
+            db,
+            NewCalendarEvent {
+                title,
+                description,
+                start,
+                end,
             },
+            reminder_minutes,
         )?;
         self.dismiss(id)?;
         let mut session = self.session.lock().expect("assistant session");
+        let note = if created.reminder_scheduled {
+            format!("Created “{}”.", created.event.title)
+        } else {
+            format!(
+                "Created “{}”. The local reminder was not saved.",
+                created.event.title
+            )
+        };
         session.visible.push(VisibleMessage {
             role: "assistant".into(),
-            content: format!("Created “{}”.", created.title),
+            content: note,
         });
-        Ok(created)
+        Ok(created.event)
     }
 
-    pub fn pending_sms(&self, id: &str) -> Result<(String, String)> {
+    pub fn pending_sms(&self, id: &str) -> Result<(String, String, String)> {
         let session = self.session.lock().expect("assistant session");
         match session
             .pending
@@ -316,9 +316,14 @@ impl AssistantRuntime {
         {
             Some(PendingAction::SendSms {
                 conversation_id,
+                account_path,
                 text,
                 ..
-            }) => Ok((conversation_id.clone(), text.clone())),
+            }) => Ok((
+                account_path.clone(),
+                conversation_id.clone(),
+                text.clone(),
+            )),
             Some(_) => Err(Error::msg("That confirmation is not an SMS reply.")),
             None => Err(Error::msg("That confirmation is no longer waiting.")),
         }

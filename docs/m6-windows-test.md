@@ -5,7 +5,7 @@ This build adds a quick assistant window. Gmail, Google Calendar, SMS, rules, an
 ## Before you start
 
 - Windows 10 or 11, 64-bit.
-- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder.
+- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder. Use the helper from this zip. An older helper cannot send, because replies now include the Google Messages account.
 - The programs are not code-signed. If Windows says the PC is protected, choose **More info**, then **Run anyway**.
 - Chat needs an OpenAI-compatible base URL and a model id. A cheap model id from your provider is enough. DeskSignal does not require a particular vendor.
 - Ollama is optional. If you use it, start Ollama and keep the suggested local URL `http://127.0.0.1:11434/v1`, then enter the model id you pulled.

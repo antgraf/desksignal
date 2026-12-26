@@ -31,8 +31,10 @@ const render = window.render = () => {
   const box = $('[data-e2e-message-input-box]');
   box?.addEventListener('input', e => { $('[data-e2e-send-text-button].real').disabled = !e.target.innerText.trim(); });
   // Google's compose sends only from a trusted click or a trusted Enter. A script-made event is ignored.
-  const attempt = () => {
-    const text = box.innerText; sends.push({ id, text }); box.innerText = '';
+  const attempt = async () => {
+    const text = box.innerText; sends.push({ id, text });
+    if (mode.delay) await new Promise(resolve => setTimeout(resolve, mode.delay));
+    box.innerText = '';
     if (mode.swallow) return;
     const m = { id: 'tmp' + nextId++, text, out: true, rcs: id === '42', status: 'sending' };
     db[id].messages.push(m); render();
@@ -42,8 +44,9 @@ const render = window.render = () => {
   box?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.isTrusted && box.innerText.trim()) { e.preventDefault(); attempt(); } });
   $('[data-e2e-contact-input]')?.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || !e.isTrusted) return;
-    db[77] = { name: 'New', header: window.newHeader ?? e.target.value, snippet: '', unread: false, messages: [] };
-    history.pushState(null, '', base + '/conversations/77'); render();
+    const target = window.newId ?? '77';
+    db[target] = { name: 'New', header: window.newHeader ?? e.target.value, snippet: '', unread: false, messages: [] };
+    history.pushState(null, '', base + '/conversations/' + target); render();
   });
 };
 document.addEventListener('click', e => { const a = e.target.closest('a'); if (a) { e.preventDefault(); history.pushState(null, '', a.href); render(); } });

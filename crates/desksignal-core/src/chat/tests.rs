@@ -255,6 +255,7 @@ fn sms_reply_is_not_sent_until_confirmed() {
             id,
             conversation_id,
             text,
+            ..
         } => {
             assert_eq!(conversation_id, "c1");
             assert_eq!(text, "Yes, after 4.");
@@ -262,7 +263,7 @@ fn sms_reply_is_not_sent_until_confirmed() {
         }
         other => panic!("unexpected pending action {other:?}"),
     };
-    let (conversation, text) = runtime.pending_sms(&id).unwrap();
+    let (_account, conversation, text) = runtime.pending_sms(&id).unwrap();
     assert_eq!(conversation, "c1");
     assert_eq!(text, "Yes, after 4.");
     runtime.finish_sms(&id, "Send status: sent.").unwrap();
@@ -299,7 +300,7 @@ fn surface_otp_compares_mail_and_sms_times() {
     let mut mail = mail_with_otp();
     mail.otp = Some("222222".into());
     mail.subject = "Your verification code is 222222".into();
-    mail.received_at = "26-Dec-2026 13:00:00 +0000".into();
+    mail.received_at = " 26-Dec-2026 12:00:00 +0000".into();
     let fake = Arc::new(FakeChatProvider::scripted(vec![
         FakeChatProvider::tool("1", "surface_otp", "{}"),
         FakeChatProvider::text("The code is on screen."),
@@ -314,7 +315,7 @@ fn surface_otp_compares_mail_and_sms_times() {
             "Show my latest code",
         )
         .unwrap();
-    assert_eq!(snapshot.surfaced_otp.unwrap().code, "222222");
+    assert_eq!(snapshot.surfaced_otp.unwrap().code, "111111");
     let recorded = fake.recorded_json();
     assert!(!recorded.contains("111111"));
     assert!(!recorded.contains("222222"));

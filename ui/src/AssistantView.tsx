@@ -30,6 +30,7 @@ type PendingAction =
       kind: "sendSms";
       id: string;
       conversationId: string;
+      accountPath: string;
       text: string;
     };
 

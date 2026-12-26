@@ -20,7 +20,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, channel: process.env.CHROME_PATH ? undefined : 'chrome' }); });
 after(() => browser.close());
 
-async function open(t, setup = '') {
+async function open(t, setup = '', { dropClickAck = false, beforeClick } = {}) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
   t.after(() => context.close());
   await context.route('https://messages.google.com/**', r => r.fulfill({ contentType: 'text/html', body: fixture }));
@@ -47,10 +47,17 @@ async function open(t, setup = '') {
         if (done.has(request.seq)) continue;
         done.add(request.seq);
         try {
-          if (request.action === 'click') await page.mouse.click(request.x, request.y);
+          if (request.action === 'click') {
+            if (beforeClick) await page.evaluate(beforeClick);
+            await page.mouse.click(request.x, request.y);
+            if (dropClickAck) continue;
+          }
           else if (request.action === 'insert') await page.keyboard.insertText(request.text);
           else if (request.action === 'enter') await page.keyboard.press('Enter');
-          await page.evaluate(seq => toPage({ input: seq, ok: true }), request.seq);
+          await page.evaluate(seq => {
+            toPage({ input: seq, ok: true });
+            window.acknowledged = seq;
+          }, request.seq);
         } catch {
           await page.evaluate(seq => toPage({ input: seq, ok: false }), request.seq).catch(() => {});
         }
@@ -65,6 +72,29 @@ test('reports ready, then lists conversations', async t => {
   const { call, state } = await open(t); await state('ready');
   const { result } = await call('conversations.list');
   assert.deepEqual(result.conversations.map(c => [c.conversationId, c.name, c.unread]), [['42', 'Alex', false], ['43', 'Bank', false]]);
+});
+
+test('account changes between list, read and send reject the previous account path', async t => {
+  const { page, call, state, events } = await open(t); await state('ready');
+  const { result } = await call('conversations.list');
+  const { accountPath, conversationId } = result.conversations[0];
+  assert.equal(accountPath, '/web/u/0');
+  const params = { accountPath, conversationId };
+  assert.equal((await call('messages.list', params)).result.conversationId, '42');
+  await page.evaluate(() => {
+    history.pushState(null, '', '/web/u/1/conversations');
+    render();
+  });
+  assert.equal((await call('messages.list', params)).error?.code, 'interrupted');
+  assert.equal((await call('send', { ...params, text: 'private' })).error?.code, 'interrupted');
+  await page.evaluate(() => {
+    toPage({ id: 99, method: 'send', params: { conversationId: '42', text: 'queued' } });
+    history.pushState(null, '', '/web/u/0/conversations');
+    render();
+  });
+  await page.waitForFunction(() => fromPage.some(m => m.id === 99));
+  assert.equal(await page.evaluate(() => fromPage.find(m => m.id === 99).error?.code), 'interrupted');
+  assert.deepEqual(await events('pointer'), []);
 });
 
 test('a notified message is reported once, with the full text', async t => {
@@ -140,6 +170,90 @@ test('sends once and confirms', async t => {
   assert.equal((await page.evaluate(() => sends)).length, 1);
 });
 
+test('a lost click acknowledgement leaves a single uncertain send', async t => {
+  const { page, call, state } = await open(t, '', { dropClickAck: true });
+  await state('ready');
+  const reply = await call('send', { conversationId: '42', text: 'only once' });
+  assert.equal(reply.result?.status, 'unknown');
+  assert.deepEqual(await page.evaluate(() => sends), [{ id: '42', text: 'only once' }]);
+  await page.locator('a[href$="/43"]').click();
+  assert.ok(page.url().endsWith('/43'), 'lost acknowledgement must not disable manual navigation');
+});
+
+test('a host click arriving after timeout cannot send a replacement draft', async t => {
+  const { page, call, state } = await open(t, '', { beforeClick: async () => {
+    await new Promise(resolve => setTimeout(resolve, 5300));
+    delete db[43];
+    db[44] = { ...db[42], name: 'Sam', draft: 'my draft' };
+    history.pushState(null, '', '/web/u/0/conversations/44');
+    render();
+    document.querySelector('.real').disabled = false;
+  } });
+  await state('ready');
+  const reply = await call('send', { conversationId: '42', text: 'hello' });
+  assert.equal(reply.result?.status, 'unknown');
+  await page.waitForFunction(() => window.acknowledged === 2);
+  assert.deepEqual(await page.evaluate(() => sends), []);
+  assert.equal(await page.locator('[data-e2e-message-input-box]').innerText(), 'my draft');
+});
+
+test('a slow draft clear after dispatch never reports a clean refusal', async t => {
+  const { page, call, state } = await open(t, 'mode.delay = 3200');
+  await state('ready');
+  const reply = await call('send', { conversationId: '42', text: 'slow' });
+  assert.ok(['unknown', 'sent'].includes(reply.result?.status));
+  assert.deepEqual(await page.evaluate(() => sends), [{ id: '42', text: 'slow' }]);
+});
+
+test('a switch while the host delivers a click leaves the other draft untouched', async t => {
+  const { page, call, state } = await open(t, '', { beforeClick: () => {
+    delete db[43];
+    db[44] = { ...db[42], name: 'Sam', draft: 'my draft' };
+    history.pushState(null, '', '/web/u/0/conversations/44');
+    render();
+    document.querySelector('.real').disabled = false;
+  } });
+  await state('ready');
+  const reply = await call('send', { conversationId: '42', text: 'hello' });
+  assert.equal(reply.result?.status, 'unknown');
+  assert.deepEqual(await page.evaluate(() => sends), []);
+  assert.equal(await page.locator('[data-e2e-message-input-box]').innerText(), 'my draft');
+});
+
+test('a switch while the requested thread loads never types into its replacement', async t => {
+  const { page, call, state, events } = await open(t, `
+    db[44] = { name: 'Sam', snippet: '', messages: [] };
+    delete db[42];
+    render();
+    addEventListener('popstate', () => {
+      if (location.pathname.endsWith('/42')) setTimeout(() => {
+        history.pushState(null, '', '/web/u/0/conversations/44');
+        render();
+      }, 150);
+    });
+  `);
+  await state('ready');
+  const reply = await call('send', { conversationId: '42', text: 'private' });
+  assert.equal(reply.error?.code, 'interrupted');
+  assert.deepEqual(await events('pointer'), []);
+  assert.deepEqual(await page.evaluate(() => sends), []);
+});
+
+test('a switch during read stabilization cannot expose a different account or thread', async t => {
+  for (const path of ['/web/u/0/conversations/43', '/web/u/1/conversations/42']) {
+    const { call, state } = await open(t, `
+      document.addEventListener('click', () => setTimeout(() => {
+        history.pushState(null, '', '${path}');
+        render();
+      }, 150), { once: true });
+    `);
+    await state('ready');
+    const reply = await call('messages.list', { conversationId: '42' });
+    assert.equal(reply.error?.code, 'interrupted');
+    assert.equal(reply.result, undefined);
+  }
+});
+
 test('back-to-back sends go to the right conversations, in order', async t => {
   const { page, call, state } = await open(t, `db[44] = { name: 'Sam', snippet: 'yo', messages: [{ id: 's1', text: 'yo' }] }; render();`); await state('ready');
   await Promise.all([call('send', { conversationId: '42', text: 'one' }), call('send', { conversationId: '44', text: 'two' })]);
@@ -173,6 +287,36 @@ test('sends to a new number, but not when a different recipient opens', async t 
   const { error } = await wrong.call('send', { to: '+12125550100', text: 'hello' });
   assert.deepEqual([error.code, error.recipient], ['recipient_unverified', 'Mom']);
   assert.equal((await wrong.page.evaluate(() => sends)).length, 0);
+});
+
+test('a matching suffix or an empty header cannot authorize a send', async t => {
+  const { page, call, state } = await open(t);
+  await state('ready');
+  for (const header of ['+1 646 555 0100', '']) {
+    await page.evaluate(value => window.newHeader = value, header);
+    const reply = await call('send', { to: '+12125550100', text: 'hello' });
+    assert.equal(reply.error?.code, 'recipient_unverified');
+    assert.equal(reply.error.confirmation, undefined);
+  }
+  assert.deepEqual(await page.evaluate(() => sends), []);
+});
+
+test('saved contact confirmation requires the same label and account-specific thread', async t => {
+  const { page, call, state } = await open(t, "newHeader = 'Mom'");
+  await state('ready');
+  const params = { to: '+12125550100', text: 'hello' };
+  assert.equal((await call('send', { ...params, allowContactMatch: true })).error?.code, 'invalid');
+  const { error } = await call('send', params);
+  assert.deepEqual(error?.confirmation, { recipient: 'Mom', threadPath: '/web/u/0/conversations/77' });
+  const confirmed = { ...params, confirmation: error.confirmation };
+  await page.evaluate(() => window.newHeader = 'Dad');
+  assert.equal((await call('send', confirmed)).error?.code, 'recipient_unverified');
+  await page.evaluate(() => { window.newHeader = 'Mom'; window.newId = '78'; });
+  assert.equal((await call('send', confirmed)).error?.code, 'recipient_unverified');
+  assert.deepEqual(await page.evaluate(() => sends), []);
+  await page.evaluate(() => window.newId = '77');
+  assert.equal((await call('send', confirmed)).result?.status, 'sent');
+  assert.deepEqual(await page.evaluate(() => sends), [{ id: '77', text: 'hello' }]);
 });
 
 test('reports every connection state, and refuses requests unless ready', async t => {

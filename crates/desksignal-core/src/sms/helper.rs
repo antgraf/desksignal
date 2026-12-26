@@ -171,30 +171,58 @@ impl HelperClient {
         read_list(result.get("conversations"))
     }
 
-    pub fn list_messages(&self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+    pub fn list_messages(&self, account_path: &str, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
         let result = self.call(
             "messages.list",
-            json!({ "conversationId": conversation_id, "limit": limit }),
+            json!({ "accountPath": account_path, "conversationId": conversation_id, "limit": limit }),
             PAGE_TIMEOUT,
         )?;
+        if result.get("conversationId").and_then(Value::as_str) != Some(conversation_id)
+            || !result.get("messages").is_some_and(Value::is_array)
+        {
+            return Err(Error::msg("The helper did not confirm the requested conversation."));
+        }
         read_list(result.get("messages"))
     }
 
     /// Sends once. A timeout or a helper exit after the request was written returns `unknown`.
     /// The caller must not send that text again automatically.
-    pub fn send(&self, conversation_id: &str, text: &str) -> Result<SendResult> {
-        match self.call(
+    pub fn send(&self, account_path: &str, conversation_id: &str, text: &str) -> Result<SendResult> {
+        self.send_with_timeout(account_path, conversation_id, text, PAGE_TIMEOUT)
+    }
+
+    /// The deadline covers the reply once the request has been written.
+    pub fn send_with_timeout(&self, account_path: &str, conversation_id: &str, text: &str, timeout: Duration) -> Result<SendResult> {
+        let reply = self.request(
             "send",
-            json!({ "conversationId": conversation_id, "text": text }),
-            PAGE_TIMEOUT,
-        ) {
-            Ok(result) => serde_json::from_value(result).map_err(Error::from),
-            Err(err) if send_may_have_left(&err) => Ok(SendResult::unknown(Some(conversation_id.to_string()))),
-            Err(err) => Err(err),
+            json!({ "accountPath": account_path, "conversationId": conversation_id, "text": text }),
+            timeout,
+        )?;
+        let unknown = || SendResult::unknown(Some(conversation_id.to_owned()));
+        match reply {
+            Ok(value) => Ok(serde_json::from_value::<SendResult>(value)
+                .ok()
+                .filter(|result| {
+                    matches!(result.status.as_str(), "sent" | "accepted" | "delivered" | "read" | "failed" | "unknown")
+                        && result.conversation_id.as_deref() == Some(conversation_id)
+                })
+                .unwrap_or_else(unknown)),
+            Err(error) if matches!(
+                error.code.as_str(),
+                "invalid" | "not_ready" | "not_sent" | "not_found" | "read_only"
+                    | "draft_present" | "recipient_unverified" | "interrupted" | "layout_changed"
+            ) => Err(helper_error(error)),
+            Err(_) => Ok(unknown()),
         }
     }
 
     fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+        self.request(method, params, timeout)?.map_err(helper_error)
+    }
+
+    // Outer errors guarantee nothing was written. Once writing starts,
+    // preserve typed reply codes so send can distinguish refusals from uncertainty.
+    fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Reply> {
         if !self.is_alive() {
             return Err(Error::msg("The Messages helper is not running."));
         }
@@ -206,24 +234,34 @@ impl HelperClient {
             let mut stdin = self.stdin.lock().expect("stdin lock");
             match stdin.as_mut() {
                 Some(stdin) => writeln!(stdin, "{line}").and_then(|_| stdin.flush()),
-                None => Err(std::io::Error::new(
-                    std::io::ErrorKind::BrokenPipe,
-                    "helper stdin is closed",
-                )),
+                None => {
+                    self.pending.lock().expect("pending lock").remove(&id);
+                    return Err(Error::msg("The Messages helper is not running."));
+                }
             }
         };
         if let Err(err) = write_result {
             self.pending.lock().expect("pending lock").remove(&id);
-            return Err(Error::msg(format!("Could not send {method} to the helper ({err}).")));
+            return Ok(Err(HelperError {
+                code: "helper_write".into(),
+                message: format!("Could not send {method} to the helper ({err})."),
+                recipient: None,
+            }));
         }
         match rx.recv_timeout(timeout) {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(error)) => Err(helper_error(error)),
-            Err(RecvTimeoutError::Timeout) => {
+            Ok(reply) => Ok(reply),
+            Err(error) => {
                 self.pending.lock().expect("pending lock").remove(&id);
-                Err(Error::msg(format!("helper_timeout:{method}")))
+                let code = match error {
+                    RecvTimeoutError::Timeout => "helper_timeout",
+                    RecvTimeoutError::Disconnected => "helper_stopped",
+                };
+                Ok(Err(HelperError {
+                    code: code.into(),
+                    message: method.to_owned(),
+                    recipient: None,
+                }))
             }
-            Err(RecvTimeoutError::Disconnected) => Err(Error::msg("helper_stopped")),
         }
     }
 
@@ -294,23 +332,18 @@ impl SmsBridge for HelperClient {
         HelperClient::list_conversations(self, limit)
     }
 
-    fn list_messages(&mut self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
-        HelperClient::list_messages(self, conversation_id, limit)
+    fn list_messages(&mut self, account_path: &str, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+        HelperClient::list_messages(self, account_path, conversation_id, limit)
     }
 
-    fn send(&mut self, conversation_id: &str, text: &str) -> Result<SendResult> {
-        HelperClient::send(self, conversation_id, text)
+    fn send(&mut self, account_path: &str, conversation_id: &str, text: &str) -> Result<SendResult> {
+        HelperClient::send(self, account_path, conversation_id, text)
     }
 
     fn stop(&mut self) -> Result<()> {
         self.shutdown();
         Ok(())
     }
-}
-
-fn send_may_have_left(err: &Error) -> bool {
-    let text = err.to_string();
-    text.starts_with("helper_stopped") || text.starts_with("helper_timeout:send")
 }
 
 fn helper_error(error: HelperError) -> Error {
@@ -455,12 +488,12 @@ impl HelperSupervisor {
         self.client()?.list_conversations(limit)
     }
 
-    pub fn list_messages(&self, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
-        self.client()?.list_messages(conversation_id, limit)
+    pub fn list_messages(&self, account_path: &str, conversation_id: &str, limit: u32) -> Result<Vec<SmsMessage>> {
+        self.client()?.list_messages(account_path, conversation_id, limit)
     }
 
-    pub fn send(&self, conversation_id: &str, text: &str) -> Result<SendResult> {
-        self.client()?.send(conversation_id, text)
+    pub fn send(&self, account_path: &str, conversation_id: &str, text: &str) -> Result<SendResult> {
+        self.client()?.send(account_path, conversation_id, text)
     }
 
     fn client(&self) -> Result<Arc<HelperClient>> {

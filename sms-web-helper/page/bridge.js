@@ -118,6 +118,7 @@
     const id = /\/conversations\/([^/?#]+)/.exec(link?.getAttribute('href') ?? '')?.[1];
     if (!id || id === 'new') return null;
     return {
+      accountPath: basePath(),
       conversationId: decodeURIComponent(id),
       name: textOf(item.querySelector(SEL.name)),
       snippet: textOf(item.querySelector(SEL.snippet)),
@@ -186,7 +187,9 @@
   // ---- Threads ----
 
   const basePath = () => /^\/web(?:\/u\/\d+)?/.exec(location.pathname)?.[0] ?? '/web';
-  const inThread = id => location.pathname === `${basePath()}/conversations/${encodeURIComponent(id)}`;
+  function requirePath(path) {
+    if (location.pathname !== path) throw new BridgeError('interrupted', 'The conversation changed during the request.');
+  }
 
   function navigate(path) {
     history.pushState(null, '', basePath() + path);
@@ -202,20 +205,31 @@
   }
 
   async function openConversation(id) {
+    const listPath = `${basePath()}/conversations`;
+    const path = `${listPath}/${encodeURIComponent(id)}`;
     await closeThread();
+    requirePath(listPath);
     const link = [...document.querySelectorAll(SEL.listItem)]
       .find(item => readListItem(item)?.conversationId === id)?.querySelector(SEL.listLink);
     if (link) link.click(); else navigate(`/conversations/${encodeURIComponent(id)}`);
-    await waitFor(() => inThread(id), 10_000, 'not_found', 'The conversation did not open.');
-    await waitFor(() => document.querySelector(`${SEL.compose}, ${SEL.composeReadonly}, ${SEL.message}`), 20_000,
-      'not_found', 'The conversation did not load.');
+    await waitFor(() => {
+      if (location.pathname === listPath) return false;
+      requirePath(path);
+      return true;
+    }, 10_000, 'not_found', 'The conversation did not open.');
+    await waitFor(() => {
+      requirePath(path);
+      return document.querySelector(`${SEL.compose}, ${SEL.composeReadonly}, ${SEL.message}`);
+    }, 20_000, 'not_found', 'The conversation did not load.');
+    return path;
   }
 
   // Ready when the newest messages stop changing. Older history can keep loading above them.
-  async function recentReady(limit) {
+  async function recentReady(path, limit) {
     let previous = '', stableSince = Date.now();
     const deadline = Date.now() + 8_000;
     while (Date.now() < deadline) {
+      requirePath(path);
       const ids = messageElements().map(e => e.getAttribute('msg-id'));
       const tail = ids.slice(-limit).join();
       const loading = document.querySelector(SEL.messagesLoading);
@@ -224,11 +238,6 @@
       if (!loading && !tail && document.querySelector(`${SEL.compose}, ${SEL.composeReadonly}`) && Date.now() - stableSince > 800) return;
       await sleep(100);
     }
-  }
-
-  async function composeReady() {
-    await waitFor(() => document.querySelector(`${SEL.compose}, ${SEL.composeReadonly}`), 10_000,
-      'not_found', 'The conversation did not load.');
   }
 
   const messageElements = () => [...document.querySelectorAll(SEL.message)];
@@ -264,16 +273,52 @@
   let inputSeq = 0;
   const inputWaiters = new Map();
 
-  function hostInput(request) {
+  function hostInput(request, guard) {
+    if (inputWaiters.size) throw new BridgeError('interrupted', 'Previous browser input is still pending.');
     const seq = ++inputSeq;
     return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, guard, delivered: false, expired: false };
       const timer = setTimeout(() => {
-        inputWaiters.delete(seq);
+        // A timeout settles the request, but does not cancel WebView2 input.
+        // Retain a guard until the host acknowledges a still outstanding event.
+        if (waiter.delivered) inputWaiters.delete(seq);
+        else waiter.expired = true;
         reject(new BridgeError('not_sent', 'The browser did not deliver the input. Nothing was sent.'));
       }, 5_000);
-      inputWaiters.set(seq, { resolve, reject, timer });
-      post({ event: 'pointer', seq, ...request });
+      waiter.timer = timer;
+      inputWaiters.set(seq, waiter);
+      try { post({ event: 'pointer', seq, ...request }); }
+      catch (error) {
+        clearTimeout(timer);
+        inputWaiters.delete(seq);
+        reject(error);
+      }
     });
+  }
+
+  // The user can navigate between posting input to WebView2 and its trusted event.
+  // Validate the actual target at dispatch, before the page handles that event.
+  for (const type of ['beforeinput', 'keydown', 'click']) {
+    window.addEventListener(type, event => {
+      if (!event.isTrusted) return;
+      for (const waiter of inputWaiters.values()) {
+        const { guard } = waiter;
+        if (guard.type !== type) continue;
+        if (waiter.expired) {
+          if (type === 'click' && !event.target.closest(SEL.sendButton)) continue;
+        } else {
+          try {
+            guard.check();
+            if (guard.element.contains(event.target)) {
+              waiter.delivered = true;
+              continue;
+            }
+          } catch { /* changed recipient or draft */ }
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
   }
 
   function finishInput(data) {
@@ -294,7 +339,7 @@
     selection.addRange(range);
   }
 
-  async function typeInto(element, text) {
+  async function typeInto(element, text, check) {
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
       element.focus();
       const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -303,8 +348,7 @@
       return;
     }
     selectAll(element);
-    if (!text) { document.execCommand('delete', false); return; }
-    await hostInput({ action: 'insert', text });
+    await hostInput({ action: 'insert', text }, { type: 'beforeinput', element, check });
     element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
   }
 
@@ -315,65 +359,123 @@
     });
   }
 
-  async function openNewThread(to, allowContactMatch) {
-    await closeThread();
-    navigate('/conversations/new');
-    const input = await waitFor(() => document.querySelector(SEL.contactInput), 15_000,
-      'layout_changed', 'The recipient field did not appear.');
-    await typeInto(input, to);
-    await sleep(1_500); // contact search
-    input.focus();
-    await hostInput({ action: 'enter' });
-    await waitFor(() => /\/conversations\/(?!new$)[^/]+$/.test(location.pathname) && document.querySelector(SEL.compose),
-      20_000, 'not_sent', 'The conversation for this number did not open. Nothing was sent.');
-    const label = textOf(document.querySelector(SEL.header));
-    const same = digits(label).length >= 7 && digits(label).slice(-7) === digits(to).slice(-7);
-    if (!same && !allowContactMatch) {
-      throw new BridgeError('recipient_unverified',
-        'The opened conversation does not show this number. Nothing was sent.', { recipient: label });
-    }
+  const phoneFormat = /^\+?[\d ().-]+$/;
+  function recipientLabel() {
+    // Some layouts nest the title inside a header. Ignore containers, reject multiple titles.
+    const labels = [...document.querySelectorAll(SEL.header)].filter(node => !node.querySelector(SEL.header));
+    return labels.length === 1 ? textOf(labels[0]) : '';
   }
 
-  async function send({ conversationId, to, text, allowContactMatch }) {
+  async function openNewThread(to, confirmation) {
+    const listPath = basePath() + '/conversations';
+    const newPath = listPath + '/new';
+    await closeThread();
+    requirePath(listPath);
+    navigate('/conversations/new');
+    const input = await waitFor(() => {
+      requirePath(newPath);
+      return document.querySelector(SEL.contactInput);
+    }, 15_000, 'layout_changed', 'The recipient field did not appear.');
+    requirePath(newPath);
+    await typeInto(input, to, () => requirePath(newPath));
+    await sleep(1_500); // contact search
+    requirePath(newPath);
+    if (!input.isConnected || digits(composeText(input)) !== digits(to)) {
+      throw new BridgeError('interrupted', 'The recipient field changed.');
+    }
+    input.focus();
+    await hostInput({ action: 'enter' }, { type: 'keydown', element: input, check: () => requirePath(newPath) });
+    const path = await waitFor(() => {
+      if (location.pathname === newPath) return false;
+      if (!location.pathname.startsWith(listPath + '/') || !/\/conversations\/[^/]+$/.test(location.pathname)) {
+        throw new BridgeError('interrupted', 'The account or page changed during contact search.');
+      }
+      return location.pathname;
+    }, 20_000, 'not_sent', 'The conversation for this number did not open. Nothing was sent.');
+    await waitFor(() => {
+      requirePath(path);
+      return document.querySelector(SEL.compose);
+    }, 10_000, 'not_sent', 'The message box did not appear.');
+    requirePath(path);
+    const label = recipientLabel();
+    // A name requires explicit confirmation of this account, thread and label.
+    // Never offer confirmation for an empty or conflicting numeric header.
+    const named = /\p{L}/u.test(label) && digits(label).length < 7;
+    if (confirmation != null) {
+      if (!named || confirmation.threadPath !== path || confirmation.recipient !== label) {
+        throw new BridgeError('recipient_unverified', 'The confirmed conversation changed. Nothing was sent.');
+      }
+    } else if (!phoneFormat.test(label) || digits(label) !== digits(to)) {
+      throw new BridgeError('recipient_unverified', 'The opened conversation does not show this number. Nothing was sent.',
+        { recipient: label, confirmation: named ? { recipient: label, threadPath: path } : undefined });
+    }
+    return { path, label };
+  }
+
+  async function send({ conversationId, to, text, confirmation, allowContactMatch }) {
     const wanted = squash(text);
     if (!wanted) throw new BridgeError('invalid', 'Text is empty.');
     if (!conversationId === !to) throw new BridgeError('invalid', 'Give either conversationId or to.');
-    if (to && !/^\+?[\d\s().-]{7,20}$/.test(to)) throw new BridgeError('invalid', 'The phone number is not valid.');
+    if (allowContactMatch || (confirmation != null && !to)) {
+      throw new BridgeError('invalid', 'Use the saved contact confirmation with the original number.');
+    }
+    if (to && (!phoneFormat.test(to) || digits(to).length < 7 || digits(to).length > 15)) {
+      throw new BridgeError('invalid', 'The phone number is not valid.');
+    }
 
-    if (to) await openNewThread(to, allowContactMatch); else { await openConversation(conversationId); await composeReady(); }
-    if (document.querySelector(SEL.composeReadonly)) throw new BridgeError('read_only', 'This conversation does not accept replies.');
-
-    const box = await waitFor(() => document.querySelector(SEL.compose), 10_000, 'not_sent', 'The message box did not appear.');
+    const { path, label } = to ? await openNewThread(to, confirmation) : { path: await openConversation(conversationId) };
+    const checkRecipient = () => {
+      requirePath(path);
+      if (label && recipientLabel() !== label) throw new BridgeError('interrupted', 'The recipient changed.');
+    };
+    const box = await waitFor(() => {
+      checkRecipient();
+      if (document.querySelector(SEL.composeReadonly)) throw new BridgeError('read_only', 'This conversation does not accept replies.');
+      return document.querySelector(SEL.compose);
+    }, 10_000, 'not_sent', 'The message box did not appear.');
+    checkRecipient();
     if (composeText(box)) throw new BridgeError('draft_present', 'The conversation already has an unsent draft. Nothing was sent.');
 
-    const threadPath = location.pathname;
     const before = new Set(messageElements().map(e => e.getAttribute('msg-id')));
-    await typeInto(box, text);
-    try {
-      await waitFor(() => composeText(box) === wanted, 3_000, 'not_sent', 'The text could not be entered. Nothing was sent.');
-      const button = await waitFor(visibleSendButton, 5_000, 'not_sent', 'The Send button is not available. Nothing was sent.');
-      if (location.pathname !== threadPath || !box.isConnected) {
-        throw new BridgeError('not_sent', 'The conversation changed before sending. Nothing was sent.');
+    const checkBox = () => {
+      checkRecipient();
+      if (!box.isConnected || document.querySelector(SEL.compose) !== box) {
+        throw new BridgeError('interrupted', 'The message box changed.');
       }
-      button.scrollIntoView({ block: 'center', inline: 'center' });
-      const rect = button.getBoundingClientRect();
-      await hostInput({ action: 'click', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
-    } catch (error) {
-      if (box.isConnected) await typeInto(box, '');
-      throw error;
-    }
+    };
+    await typeInto(box, text, checkBox);
+    await waitFor(() => {
+      checkBox();
+      return composeText(box) === wanted;
+    }, 3_000, 'not_sent', 'The text could not be entered. Nothing was sent.');
+    const button = await waitFor(() => {
+      checkBox();
+      return visibleSendButton();
+    }, 5_000, 'not_sent', 'The Send button is not available. Nothing was sent.');
+    button.scrollIntoView({ block: 'center', inline: 'center' });
+    const rect = button.getBoundingClientRect();
+    const checkDraft = () => {
+      checkBox();
+      if (!button.isConnected || composeText(box) !== wanted) {
+        throw new BridgeError('interrupted', 'The draft or Send button changed.');
+      }
+    };
+    checkDraft();
 
-    // The click was delivered. If the text is still in the box, Google Messages did not take it.
-    const takenBy = Date.now() + 2_500;
-    while (Date.now() < takenBy && box.isConnected && composeText(box) === wanted && !messageElements().some(e => !before.has(e.getAttribute('msg-id')))) {
-      await sleep(100);
+    // The host can deliver the click even if we never receive its acknowledgement.
+    // After dispatch, never clear a draft or claim a definitive refusal.
+    const id = decodeURIComponent(path.split('/').pop());
+    try {
+      await hostInput({ action: 'click', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
+        { type: 'click', element: button, check: checkDraft });
+      const result = await waitForOutcome(before, wanted, checkRecipient);
+      return { ...result, conversationId: id };
+    } catch {
+      return { status: 'unknown', messageId: null, kind: null, conversationId: id };
     }
-    if (box.isConnected && composeText(box) === wanted && !messageElements().some(e => e.getAttribute('is-outgoing') === 'true' && !before.has(e.getAttribute('msg-id')))) {
-      await typeInto(box, '');
-      throw new BridgeError('not_sent', 'Google Messages did not send the message. Nothing was sent.');
-    }
+  }
 
-    // From here on the message may have left, so every problem is "unknown", never an error to retry.
+  async function waitForOutcome(before, wanted, checkRecipient) {
     const sentElement = () => {
       const last = messageElements().filter(e => e.getAttribute('is-outgoing') === 'true').at(-1);
       return last && !before.has(last.getAttribute('msg-id')) && squash(readMessage(last).text) === wanted ? last : null;
@@ -382,6 +484,7 @@
     const deadline = Date.now() + 30_000;
     let shownAt = 0;
     while (Date.now() < deadline) {
+      checkRecipient();
       let element = null;
       try { element = sentElement(); } catch { /* the page is mid-update */ }
       if (element) {
@@ -394,7 +497,7 @@
       }
       await sleep(200);
     }
-    return { ...result, conversationId: decodeURIComponent(threadPath.split('/').pop()) };
+    return result;
   }
 
   // ---- Requests ----
@@ -408,8 +511,9 @@
     async 'messages.list'({ conversationId, limit }) {
       if (!conversationId) throw new BridgeError('invalid', 'conversationId is required.');
       const count = clampLimit(limit, 25);
-      await openConversation(conversationId);
-      await recentReady(count);
+      const path = await openConversation(conversationId);
+      await recentReady(path, count);
+      requirePath(path);
       return { conversationId, messages: messageElements().map(readMessage).slice(-count) };
     },
     send,
@@ -419,14 +523,20 @@
   host.addEventListener('message', ({ data }) => {
     if (data?.input != null) { finishInput(data); return; }
     if (!data || data.id == null || !Object.hasOwn(methods, data.method)) return;
+    const accountPath = data.params && Object.hasOwn(data.params, 'accountPath') ? data.params.accountPath : basePath();
     queue = queue.then(async () => {
+      let interrupted = false;
       try {
         if (state !== 'ready') throw new BridgeError('not_ready', `Google Messages is not ready (${state}).`);
-        post({ id: data.id, result: await methods[data.method](data.params ?? {}) });
+        if (basePath() !== accountPath) throw new BridgeError('interrupted', 'The Google Messages account path changed.');
+        const result = await methods[data.method](data.params ?? {});
+        interrupted = result.status === 'unknown';
+        post({ id: data.id, result });
       } catch (error) {
+        interrupted = error.code === 'interrupted';
         post({ id: data.id, error: { code: error.code ?? 'internal', message: error.message, ...error.extra } });
       } finally {
-        if (/\/conversations\/./.test(location.pathname)) await closeThread().catch(() => {});
+        if (!interrupted && /\/conversations\/./.test(location.pathname)) await closeThread().catch(() => {});
       }
     });
   });

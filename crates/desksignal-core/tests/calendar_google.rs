@@ -29,9 +29,34 @@ impl FakeGoogle {
                 let Ok(mut stream) = stream else { continue };
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut buf = vec![0u8; 16_384];
-                let n = stream.read(&mut buf).unwrap_or(0);
+                let mut n = 0;
+                while let Ok(bytes) = stream.read(&mut buf[n..]) {
+                    if bytes == 0 {
+                        break;
+                    }
+                    n += bytes;
+                    let message = String::from_utf8_lossy(&buf[..n]);
+                    if let Some((headers, body)) = message.split_once("\r\n\r\n") {
+                        let length = headers
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length:")?
+                                    .trim()
+                                    .parse::<usize>()
+                                    .ok()
+                            })
+                            .unwrap_or(0);
+                        if body.len() >= length {
+                            break;
+                        }
+                    }
+                }
                 let request = String::from_utf8_lossy(&buf[..n]).to_string();
                 let (status, body) = handle(&request, &stored);
+                if request.contains("drop-reply") {
+                    continue;
+                }
                 let response = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -63,6 +88,12 @@ fn handle(request: &str, events: &Mutex<Vec<Value>>) -> (&'static str, String) {
     let body = request.split("\r\n\r\n").nth(1).unwrap_or("");
     if method == "POST" && path.starts_with("/token") {
         if body.contains("grant_type=authorization_code") {
+            if body.contains("code=account-b") {
+                return (
+                    "200 OK",
+                    json!({"access_token":"other-account"}).to_string(),
+                );
+            }
             if !body.contains("code=test-code") || !body.contains("code_verifier=") {
                 return (
                     "400 Bad Request",
@@ -197,6 +228,25 @@ fn fake_google_oauth_creates_an_event_and_a_local_reminder() {
     );
 }
 
+fn authorize(calendar: &GoogleCalendar, code: &str) -> desksignal_core::Result<()> {
+    let pending = calendar.begin_connect()?;
+    assert!(pending
+        .authorization_url
+        .contains("code_challenge_method=S256"));
+    let state = url::Url::parse(&pending.authorization_url)
+        .unwrap()
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    let redirect = format!("{}?code={code}&state={state}", pending.redirect_uri());
+    thread::spawn(move || {
+        let _ = reqwest::blocking::get(&redirect);
+    });
+    calendar.finish_connect(pending)
+}
+
 #[test]
 fn loopback_connect_exchanges_the_code() {
     let fake = FakeGoogle::start();
@@ -208,22 +258,107 @@ fn loopback_connect_exchanges_the_code() {
     )
     .unwrap();
     let calendar = GoogleCalendar::new(secrets.clone(), fake.endpoints()).unwrap();
-    let pending = calendar.begin_connect().unwrap();
-    assert!(pending
-        .authorization_url
-        .contains("code_challenge_method=S256"));
-    let state = url::Url::parse(&pending.authorization_url)
-        .unwrap()
-        .query_pairs()
-        .find(|(key, _)| key == "state")
-        .map(|(_, value)| value.into_owned())
-        .unwrap();
-    let redirect = format!("{}?code=test-code&state={state}", pending.redirect_uri());
-    thread::spawn(move || {
-        let _ = reqwest::blocking::get(&redirect);
-    });
-    calendar.finish_connect(pending).unwrap();
+    authorize(&calendar, "test-code").unwrap();
     assert!(calendar.is_connected().unwrap());
     calendar.disconnect().unwrap();
     assert!(!calendar.is_connected().unwrap());
+}
+
+#[test]
+fn reconnect_never_mixes_accounts_or_clients() {
+    let fake = FakeGoogle::start();
+    let store = Arc::new(MemoryPorts::default());
+    let calendar = GoogleCalendar::new(store.clone(), fake.endpoints()).unwrap();
+    calendar.save_client("client-a", "secret-a").unwrap();
+    authorize(&calendar, "test-code").unwrap();
+    calendar.save_client("client-a", "").unwrap();
+    assert_eq!(
+        store
+            .get("calendar.google.client_secret")
+            .unwrap()
+            .as_deref(),
+        Some("secret-a")
+    );
+    assert!(authorize(&calendar, "account-b")
+        .unwrap_err()
+        .to_string()
+        .contains("refresh token"));
+    assert_eq!(
+        store
+            .get("calendar.google.access_token")
+            .unwrap()
+            .as_deref(),
+        Some("access-1")
+    );
+    store.set("calendar.google.expires_at", "0").unwrap();
+    calendar.list_upcoming(1).unwrap();
+    assert_eq!(
+        store
+            .get("calendar.google.access_token")
+            .unwrap()
+            .as_deref(),
+        Some("access-2")
+    );
+    assert_eq!(
+        store
+            .get("calendar.google.refresh_token")
+            .unwrap()
+            .as_deref(),
+        Some("refresh-1")
+    );
+    calendar.save_client("client-b", "").unwrap();
+    assert!(!calendar.is_connected().unwrap());
+    assert!(calendar.list_upcoming(1).is_err());
+    for key in [
+        "client_secret",
+        "access_token",
+        "expires_at",
+        "refresh_token",
+    ] {
+        assert!(store
+            .get(&format!("calendar.google.{key}"))
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[test]
+fn creation_validates_before_post_and_retries_only_the_reminder() {
+    use desksignal_core::{create_with_reminder, list_reminders, schedule_event_reminder};
+    let fake = FakeGoogle::start();
+    let calendar = GoogleCalendar::new(Arc::new(MemoryPorts::default()), fake.endpoints()).unwrap();
+    calendar.save_client("client-a", "").unwrap();
+    authorize(&calendar, "test-code").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = Mutex::new(desksignal_core::open_database(&dir.path().join("db")).unwrap());
+    let mut event = NewCalendarEvent {
+        title: "Demo".into(),
+        description: String::new(),
+        start: "2026-12-24T15:00:00Z".into(),
+        end: "2026-12-24T16:00:00Z".into(),
+    };
+    for invalid in [-1, 10081] {
+        assert!(create_with_reminder(&calendar, &db, event.clone(), invalid).is_err());
+    }
+    assert!(fake.events.lock().unwrap().is_empty());
+    db.lock()
+        .unwrap()
+        .execute_batch("PRAGMA query_only=ON")
+        .unwrap();
+    let created = create_with_reminder(&calendar, &db, event.clone(), 5).unwrap();
+    assert!(!created.reminder_scheduled);
+    db.lock()
+        .unwrap()
+        .execute_batch("PRAGMA query_only=OFF")
+        .unwrap();
+    for _ in 0..2 {
+        schedule_event_reminder(&db, calendar.id(), &created.event, 5).unwrap();
+    }
+    assert_eq!(fake.events.lock().unwrap().len(), 1);
+    assert_eq!(list_reminders(&db.lock().unwrap(), 5).unwrap().len(), 1);
+    event.title = "drop-reply".into();
+    let err = create_with_reminder(&calendar, &db, event, 5).unwrap_err();
+    assert!(err.to_string().contains("Check Google Calendar"));
+    assert_eq!(fake.events.lock().unwrap().len(), 2);
+    assert_eq!(list_reminders(&db.lock().unwrap(), 5).unwrap().len(), 1);
 }
