@@ -26,6 +26,13 @@ impl FakeChatProvider {
         }
     }
 
+    pub fn fail_then(message: &str, reply: ChatResponse) -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+            replies: Mutex::new(VecDeque::from([Err(message.to_string()), Ok(reply)])),
+        }
+    }
+
     pub fn text(content: &str) -> ChatResponse {
         ChatResponse {
             content: Some(content.to_string()),

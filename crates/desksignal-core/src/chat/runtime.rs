@@ -163,9 +163,21 @@ impl AssistantRuntime {
         }
 
         let provider = self.provider.lock().expect("chat provider").clone();
+        let mut answered = false;
         for _ in 0..MAX_TOOL_ROUNDS {
             let request = self.build_request(settings)?;
-            let response = provider.complete(&request)?;
+            let response = match provider.complete(&request) {
+                Ok(response) => response,
+                Err(err) => {
+                    if !answered {
+                        let mut session = self.session.lock().expect("assistant session");
+                        session.visible.pop();
+                        session.history.pop();
+                    }
+                    return Err(err);
+                }
+            };
+            answered = true;
             if response.tool_calls.is_empty() {
                 let reply = response
                     .content

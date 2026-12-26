@@ -197,6 +197,43 @@ fn surface_otp_stays_local() {
 }
 
 #[test]
+fn failed_turn_does_not_duplicate_on_retry() {
+    let (_dir, db) = db();
+    let fake = Arc::new(FakeChatProvider::fail_then(
+        "The chat provider is unavailable.",
+        FakeChatProvider::text("Hello."),
+    ));
+    let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
+    let err = runtime
+        .ask(
+            &db,
+            &[],
+            &MemoryCalendar::new(),
+            &settings(),
+            "Hello there",
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("unavailable"));
+    assert!(runtime.snapshot(&settings()).unwrap().messages.is_empty());
+    let snapshot = runtime
+        .ask(
+            &db,
+            &[],
+            &MemoryCalendar::new(),
+            &settings(),
+            "Hello there",
+        )
+        .unwrap();
+    let user_lines = snapshot
+        .messages
+        .iter()
+        .filter(|message| message.role == "user")
+        .count();
+    assert_eq!(user_lines, 1);
+    assert_eq!(snapshot.messages.last().unwrap().content, "Hello.");
+}
+
+#[test]
 fn create_event_waits_for_confirmation() {
     let (_dir, db) = db();
     let calendar = MemoryCalendar::new();
