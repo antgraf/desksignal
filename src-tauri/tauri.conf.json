@@ -20,6 +20,17 @@
         "minHeight": 560,
         "visible": false,
         "resizable": true
+      },
+      {
+        "label": "assistant",
+        "title": "DeskSignal assistant",
+        "url": "index.html?view=assistant",
+        "width": 440,
+        "height": 680,
+        "minWidth": 360,
+        "minHeight": 480,
+        "visible": false,
+        "resizable": true
       }
     ],
     "security": {

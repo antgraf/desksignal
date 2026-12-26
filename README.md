@@ -18,6 +18,8 @@ Gmail connects with a bring-your-own Google OAuth client, or an app password. De
 
 After one-click rules, unmatched Gmail and SMS can be classified with TypeSafe Jev through Vercel AI Gateway. Codes and secrets are redacted first. The Gateway key stays in the OS secret store. If Jev is unavailable, DeskSignal uses rules only and queues the miss.
 
+The assistant window chats through an OpenAI-compatible endpoint. The user sets the base URL, model id, and API key. Ollama is optional. Tools list mail, SMS, and calendar events, surface a one-time code locally, and propose a calendar event or SMS reply. Create and send wait for confirmation. Codes are redacted before chat context is sent to the model. The chat key stays in the OS secret store.
+
 The day-long run, including PC sleep and the phone going offline, is postponed until the first prototype is ready.
 
 See:
@@ -32,6 +34,7 @@ See:
 - [`docs/m3-windows-test.md`](docs/m3-windows-test.md) — how to try Gmail, rules, and OTP in the Windows app
 - [`docs/m4-windows-test.md`](docs/m4-windows-test.md) — how to try Google Calendar events and local reminders
 - [`docs/m5-windows-test.md`](docs/m5-windows-test.md) — how to try Jev filtering for Gmail and SMS
+- [`docs/m6-windows-test.md`](docs/m6-windows-test.md) — how to try the assistant window and chat tools
 
 ## Desktop app
 
@@ -45,7 +48,7 @@ npm run build --prefix ui
 npx tauri build
 ```
 
-On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, and Jev filtering against a fake evaluator. A Windows zip is produced with `scripts/package-m5-win.sh` after the Messages helper has been published. A send that returns `unknown` is not retried. The live Gateway is not called from tests.
+On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, Jev filtering against a fake evaluator, and assistant tools against a fake chat provider. A Windows zip is produced with `scripts/package-m6-win.sh` after the Messages helper has been published. A send that returns `unknown` is not retried. Tests do not call the live Gateway or a live chat model.
 
 ## License
 

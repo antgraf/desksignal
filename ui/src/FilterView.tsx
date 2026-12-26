@@ -14,6 +14,9 @@ type Settings = {
   notificationsEnabled: boolean;
   helperPath: string;
   classifierBackend: string;
+  chatProvider: string;
+  chatBaseUrl: string;
+  chatModel: string;
 };
 
 export function FilterView({

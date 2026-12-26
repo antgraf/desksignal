@@ -1,6 +1,7 @@
 //! DeskSignal core. This crate has no windowing or OS GUI dependency.
 
 mod calendar;
+mod chat;
 mod db;
 mod error;
 mod events;
@@ -17,6 +18,12 @@ pub use calendar::{
     utc_now_rfc3339, CalendarEvent, CalendarProvider, CalendarReminder, GoogleCalendar,
     GoogleEndpoints, MemoryCalendar, NewCalendarEvent, NewReminder, OAuthClient,
     PendingGoogleConnect, CALENDAR_SCOPE,
+};
+pub use chat::{
+    clear_chat_key, completions_url, has_chat_key, save_chat_key, AssistantRuntime,
+    AssistantSnapshot, AssistantStatus, ChatMessage, ChatProvider, ChatRequest, FakeChatProvider,
+    OpenAiChat, PendingAction, SurfacedOtp, VisibleMessage, CHAT_SECRET, SUGGESTED_CLOUD_BASE_URL,
+    SUGGESTED_OLLAMA_BASE_URL,
 };
 pub use db::open_database;
 pub use error::{Error, Result};

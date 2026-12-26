@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { AssistantView } from "./AssistantView";
 import { CalendarView } from "./CalendarView";
 import { FilterView } from "./FilterView";
 import { MailView } from "./MailView";
@@ -9,6 +10,9 @@ type Settings = {
   notificationsEnabled: boolean;
   helperPath: string;
   classifierBackend: string;
+  chatProvider: string;
+  chatBaseUrl: string;
+  chatModel: string;
 };
 
 type HelperSnapshot = {
@@ -401,6 +405,24 @@ export function App() {
       <FilterView settings={draft} onSettings={setDraft} />
       <MailView />
       <CalendarView />
+      <section className="card">
+        <h2>Quick assistant</h2>
+        <p className="muted">Open a separate chat window. Tools read mail, SMS, and calendar from this app.</p>
+        <div className="row">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await invoke("open_assistant");
+              })
+            }
+          >
+            Open assistant
+          </button>
+        </div>
+      </section>
+      <AssistantView />
 
       <section className="card">
         <h2>Settings</h2>

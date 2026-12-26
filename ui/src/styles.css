@@ -151,3 +151,10 @@ button.link {
   font-weight: 650;
   letter-spacing: 0.08em;
 }
+
+.transcript {
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  overflow: auto;
+}
