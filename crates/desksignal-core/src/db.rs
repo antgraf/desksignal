@@ -19,7 +19,11 @@ CREATE TABLE IF NOT EXISTS sms_events (
     sender TEXT NOT NULL,
     body TEXT NOT NULL,
     source TEXT NOT NULL,
-    received_at TEXT NOT NULL
+    received_at TEXT NOT NULL,
+    otp TEXT,
+    action TEXT NOT NULL DEFAULT 'notify',
+    classified_action TEXT,
+    filter_source TEXT
 );
 CREATE TABLE IF NOT EXISTS calendar_reminders (
     id INTEGER PRIMARY KEY,
@@ -47,6 +51,7 @@ CREATE TABLE IF NOT EXISTS inbox_messages (
     snippet TEXT NOT NULL,
     otp TEXT,
     action TEXT NOT NULL,
+    classified_action TEXT,
     received_at TEXT NOT NULL,
     PRIMARY KEY (account, validity, uid)
 );
@@ -57,6 +62,26 @@ CREATE TABLE IF NOT EXISTS inbox_rules (
     pattern TEXT NOT NULL COLLATE NOCASE,
     action TEXT NOT NULL,
     UNIQUE(account, field, pattern)
+);
+CREATE TABLE IF NOT EXISTS sms_rules (
+    id INTEGER PRIMARY KEY,
+    sender TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    action TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS classifier_cache (
+    cache_key TEXT PRIMARY KEY,
+    action TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS classifier_queue (
+    id INTEGER PRIMARY KEY,
+    channel TEXT NOT NULL,
+    message_key TEXT NOT NULL,
+    redacted_state TEXT NOT NULL,
+    fallback_action TEXT NOT NULL,
+    cache_key TEXT NOT NULL DEFAULT '',
+    queued_at TEXT NOT NULL,
+    UNIQUE(channel, message_key)
 );
 ";
 
@@ -112,7 +137,60 @@ pub fn open_database(path: &Path) -> Result<Connection> {
             [],
         )?;
     }
+    if version < 4 {
+        migrate_v4(&conn)?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('schema_version', '4')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [],
+        )?;
+    }
+    // Builds that already recorded schema 4 may still lack the queue cache key.
+    add_column(&conn, "classifier_queue", "cache_key", "TEXT NOT NULL DEFAULT ''")?;
     Ok(conn)
+}
+
+fn migrate_v4(conn: &Connection) -> Result<()> {
+    add_column(conn, "sms_events", "otp", "TEXT")?;
+    add_column(conn, "sms_events", "action", "TEXT NOT NULL DEFAULT 'notify'")?;
+    add_column(conn, "sms_events", "classified_action", "TEXT")?;
+    add_column(conn, "sms_events", "filter_source", "TEXT")?;
+    add_column(conn, "inbox_messages", "classified_action", "TEXT")?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sms_rules (
+            id INTEGER PRIMARY KEY,
+            sender TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            action TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS classifier_cache (
+            cache_key TEXT PRIMARY KEY,
+            action TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS classifier_queue (
+            id INTEGER PRIMARY KEY,
+            channel TEXT NOT NULL,
+            message_key TEXT NOT NULL,
+            redacted_state TEXT NOT NULL,
+            fallback_action TEXT NOT NULL,
+            cache_key TEXT NOT NULL DEFAULT '',
+            queued_at TEXT NOT NULL,
+            UNIQUE(channel, message_key)
+        );",
+    )?;
+    add_column(conn, "classifier_queue", "cache_key", "TEXT NOT NULL DEFAULT ''")?;
+    Ok(())
+}
+
+fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get(1))?
+        .collect::<std::result::Result<_, _>>()?;
+    if !names.iter().any(|name| name == column) {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"), [])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -131,17 +209,17 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, "3");
+        assert_eq!(version, "4");
         // Opening again is idempotent.
         drop(conn);
         let conn = open_database(&path).unwrap();
         let tables: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events', 'calendar_reminders', 'inbox_messages', 'inbox_rules', 'inbox_cursors')",
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'settings', 'sms_events', 'calendar_reminders', 'inbox_messages', 'inbox_rules', 'inbox_cursors', 'sms_rules', 'classifier_cache', 'classifier_queue')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 7);
+        assert_eq!(tables, 10);
     }
 }
