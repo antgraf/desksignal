@@ -16,6 +16,7 @@ pub use oauth::{
     OAuthClient,
 };
 pub use reminders::{
+    create_with_reminder, schedule_event_reminder, CalendarCreation,
     due_reminders, fire_due_reminders, insert_reminder, list_reminders, reminder_fire_at,
     CalendarReminder, NewReminder,
 };

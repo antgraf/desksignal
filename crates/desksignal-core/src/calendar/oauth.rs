@@ -208,7 +208,7 @@ fn read_redirect(mut stream: TcpStream, expected_state: &str) -> Result<String> 
     } else {
         (
             "200 OK",
-            "DeskSignal is connected to Google Calendar. You can close this window.",
+            "Return to DeskSignal to check whether Calendar connected. You can close this window.",
         )
     };
     let response = format!(
@@ -348,28 +348,37 @@ pub fn save_oauth_client(
     if client_id.contains('\0') || client_secret.contains('\0') {
         return Err(Error::msg("The Google OAuth client is not valid."));
     }
-    secrets.set(SECRET_CLIENT_ID, client_id)?;
-    if client_secret.trim().is_empty() {
+    if secrets.get(SECRET_CLIENT_ID)?.as_deref() != Some(client_id) {
+        clear_tokens(secrets)?;
         secrets.delete(SECRET_CLIENT_SECRET)?;
-    } else {
+        secrets.set(SECRET_CLIENT_ID, client_id)?;
+    }
+    if !client_secret.trim().is_empty() {
         secrets.set(SECRET_CLIENT_SECRET, client_secret.trim())?;
     }
     Ok(())
 }
 
 pub fn store_tokens(secrets: &dyn SecretStore, tokens: &GoogleTokens) -> Result<()> {
+    let refresh = tokens
+        .refresh_token
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| {
+            Error::msg("Google did not return a refresh token. Reconnect and approve access.")
+        })?;
+    // Refresh presence gates every access. Publish it last so failed writes
+    // cannot pair a new access token with a previous session's refresh token.
+    secrets.delete(SECRET_REFRESH_TOKEN)?;
     secrets.set(SECRET_ACCESS_TOKEN, &tokens.access_token)?;
-    if let Some(refresh) = tokens.refresh_token.as_deref() {
-        secrets.set(SECRET_REFRESH_TOKEN, refresh)?;
-    }
     let expires_at = chrono::Utc::now().timestamp() + tokens.expires_in as i64 - 60;
     secrets.set(SECRET_EXPIRES_AT, &expires_at.to_string())?;
-    Ok(())
+    secrets.set(SECRET_REFRESH_TOKEN, refresh)
 }
 
 pub fn clear_tokens(secrets: &dyn SecretStore) -> Result<()> {
-    secrets.delete(SECRET_ACCESS_TOKEN)?;
     secrets.delete(SECRET_REFRESH_TOKEN)?;
+    secrets.delete(SECRET_ACCESS_TOKEN)?;
     secrets.delete(SECRET_EXPIRES_AT)?;
     Ok(())
 }
@@ -380,26 +389,7 @@ pub fn stored_refresh_token(secrets: &dyn SecretStore) -> Result<Option<String>>
         .filter(|value| !value.trim().is_empty()))
 }
 
-pub fn finish_loopback(
-    http: &reqwest::blocking::Client,
-    endpoints: &GoogleEndpoints,
-    secrets: &dyn SecretStore,
-    client: &OAuthClient,
-    redirect_uri: &str,
-    verifier: &str,
-    wait: LoopbackWait,
-) -> Result<()> {
-    let code = wait.wait()?;
-    let tokens = exchange_code(http, endpoints, client, redirect_uri, &code, verifier)?;
-    if tokens.refresh_token.is_none() && stored_refresh_token(secrets)?.is_none() {
-        return Err(Error::msg(
-            "Google did not return a refresh token. Reconnect and approve access.",
-        ));
-    }
-    store_tokens(secrets, &tokens)
-}
-
-/// Finish sign-in without a browser. Used by tests against a fake Google server.
+/// Exchange a fresh authorization code. Only same-session refresh may reuse a token.
 pub fn complete_with_code(
     http: &reqwest::blocking::Client,
     endpoints: &GoogleEndpoints,
@@ -416,6 +406,50 @@ pub fn complete_with_code(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FailingStore(crate::MemoryPorts, &'static str);
+    impl SecretStore for FailingStore {
+        fn get(&self, key: &str) -> Result<Option<String>> {
+            self.0.get(key)
+        }
+        fn delete(&self, key: &str) -> Result<()> {
+            self.0.delete(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<()> {
+            if key == self.1 {
+                return Err(Error::msg("test failure"));
+            }
+            self.0.set(key, value)
+        }
+    }
+
+    #[test]
+    fn failed_client_change_never_inherits_secrets() {
+        for failure in [SECRET_CLIENT_ID, SECRET_CLIENT_SECRET] {
+            let store = FailingStore(crate::MemoryPorts::default(), failure);
+            save_oauth_client(&store.0, "old", "old-secret").unwrap();
+            store.set(SECRET_REFRESH_TOKEN, "old-refresh").unwrap();
+            assert!(save_oauth_client(&store, "new", "new-secret").is_err());
+            assert!(stored_refresh_token(&store).unwrap().is_none());
+            assert!(store.get(SECRET_CLIENT_SECRET).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn failed_session_write_disables_old_refresh() {
+        let store = FailingStore(crate::MemoryPorts::default(), SECRET_EXPIRES_AT);
+        store.set(SECRET_REFRESH_TOKEN, "old").unwrap();
+        assert!(store_tokens(
+            &store,
+            &GoogleTokens {
+                access_token: "new".into(),
+                refresh_token: Some("new-refresh".into()),
+                expires_in: 3600,
+            }
+        )
+        .is_err());
+        assert!(stored_refresh_token(&store).unwrap().is_none());
+    }
 
     #[test]
     fn pkce_challenge_is_stable_for_a_known_verifier() {

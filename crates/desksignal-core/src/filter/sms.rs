@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::events::{list_sms_events, record_sms_event, set_sms_filter, StoredSmsEvent};
+use crate::events::{list_sms_events, record_sms_event, set_sms_filter, SmsStorage, StoredSmsEvent};
 use crate::filter::engine::FilterEngine;
 use crate::mail::{extract_otp, MailRuleAction};
 use crate::sms::IncomingMessage;
@@ -104,6 +104,30 @@ pub fn triage_sms(
     if !stored {
         return Ok(None);
     }
+    classify_stored_sms(db, filter, message)
+}
+
+impl SmsStorage {
+    /// Retry only the insert. Replaying triage after a successful insert would
+    /// treat the message as a duplicate and skip its rules and notification.
+    pub fn triage(
+        &self,
+        db: &Mutex<Connection>,
+        filter: &FilterEngine,
+        message: &IncomingMessage,
+    ) -> Result<Option<StoredSmsEvent>> {
+        if !self.store(db, message) {
+            return Ok(None);
+        }
+        classify_stored_sms(db, filter, message)
+    }
+}
+
+fn classify_stored_sms(
+    db: &Mutex<Connection>,
+    filter: &FilterEngine,
+    message: &IncomingMessage,
+) -> Result<Option<StoredSmsEvent>> {
     let (id, otp, rules) = {
         let conn = db.lock().expect("database lock");
         let id = sms_event_id(

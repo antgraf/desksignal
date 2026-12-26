@@ -1,14 +1,14 @@
 //! Google Calendar API provider.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Deserialize;
 use serde_json::json;
 
 use super::oauth::{
-    authorization_url, begin_loopback, clear_tokens, finish_loopback, google_error,
-    load_oauth_client, refresh_access_token, store_tokens, stored_refresh_token, GoogleTokens,
-    LoopbackWait, OAuthClient, Pkce, SECRET_ACCESS_TOKEN, SECRET_EXPIRES_AT,
+    authorization_url, begin_loopback, clear_tokens, complete_with_code, google_error,
+    load_oauth_client, refresh_access_token, save_oauth_client, store_tokens, stored_refresh_token,
+    GoogleTokens, LoopbackWait, OAuthClient, Pkce, SECRET_ACCESS_TOKEN, SECRET_EXPIRES_AT,
 };
 use super::{parse_rfc3339, CalendarEvent, CalendarProvider, NewCalendarEvent};
 use crate::error::{Error, Result};
@@ -34,6 +34,7 @@ impl GoogleEndpoints {
 }
 
 pub struct GoogleCalendar {
+    session: Mutex<u64>,
     secrets: Arc<dyn SecretStore>,
     http: reqwest::blocking::Client,
     endpoints: GoogleEndpoints,
@@ -47,6 +48,7 @@ impl GoogleCalendar {
             .build()
             .map_err(|_| Error::msg("Could not start the Google Calendar client."))?;
         Ok(Self {
+            session: Mutex::new(0),
             secrets,
             http,
             endpoints,
@@ -62,7 +64,22 @@ impl GoogleCalendar {
     }
 
     pub fn is_connected(&self) -> Result<bool> {
+        let _guard = self.session()?;
         Ok(stored_refresh_token(self.secrets.as_ref())?.is_some())
+    }
+
+    // Serialize credential changes with refresh and the request using it.
+    // Never hold this lock while waiting for the browser redirect.
+    fn session(&self) -> Result<MutexGuard<'_, u64>> {
+        self.session
+            .lock()
+            .map_err(|_| Error::msg("Calendar session unavailable."))
+    }
+
+    pub fn save_client(&self, id: &str, secret: &str) -> Result<()> {
+        let mut session = self.session()?;
+        *session += 1;
+        save_oauth_client(self.secrets.as_ref(), id, secret)
     }
 
     fn client(&self) -> Result<OAuthClient> {
@@ -87,6 +104,8 @@ impl GoogleCalendar {
     }
 
     pub fn begin_connect(&self) -> Result<PendingGoogleConnect> {
+        let mut session = self.session()?;
+        *session += 1;
         let client = self.client()?;
         let pkce = Pkce::generate();
         let (redirect_uri, state, wait) = begin_loopback()?;
@@ -99,6 +118,7 @@ impl GoogleCalendar {
             CALENDAR_SCOPE,
         );
         Ok(PendingGoogleConnect {
+            session: *session,
             authorization_url,
             redirect_uri,
             verifier: pkce.verifier,
@@ -108,18 +128,25 @@ impl GoogleCalendar {
     }
 
     pub fn finish_connect(&self, pending: PendingGoogleConnect) -> Result<()> {
-        finish_loopback(
+        let code = pending.wait.wait()?;
+        let session = self.session()?;
+        if *session != pending.session {
+            return Err(Error::msg("Calendar settings changed. Connect again."));
+        }
+        complete_with_code(
             &self.http,
             &self.endpoints,
             self.secrets.as_ref(),
             &pending.client,
             &pending.redirect_uri,
+            &code,
             &pending.verifier,
-            pending.wait,
         )
     }
 
     pub fn disconnect(&self) -> Result<()> {
+        let mut session = self.session()?;
+        *session += 1;
         clear_tokens(self.secrets.as_ref())
     }
 
@@ -144,11 +171,13 @@ impl CalendarProvider for GoogleCalendar {
     }
 
     fn create_event(&self, event: &NewCalendarEvent) -> Result<CalendarEvent> {
+        let _guard = self.session()?;
         let event = event.clone().validated()?;
         self.create_event_inner(&event, true)
     }
 
     fn list_upcoming(&self, limit: u32) -> Result<Vec<CalendarEvent>> {
+        let _guard = self.session()?;
         self.list_upcoming_inner(limit, true)
     }
 }
@@ -178,7 +207,7 @@ impl GoogleCalendar {
             .bearer_auth(&token)
             .json(&body)
             .send()
-            .map_err(|_| Error::msg("Could not reach Google Calendar."))?;
+            .map_err(|_| uncertain_creation())?;
         if response.status().as_u16() == 401 && allow_refresh {
             let refresh = stored_refresh_token(self.secrets.as_ref())?
                 .ok_or_else(|| Error::msg("Connect Google Calendar first."))?;
@@ -235,21 +264,24 @@ impl GoogleCalendar {
     }
 }
 
+fn uncertain_creation() -> Error {
+    Error::msg("Event creation is unconfirmed. Check Google Calendar before trying again.")
+}
+
 fn read_event(response: reqwest::blocking::Response) -> Result<CalendarEvent> {
     let status = response.status();
-    let body = response
-        .text()
-        .map_err(|_| Error::msg("Google Calendar returned an unreadable reply."))?;
+    if status.is_server_error() || status.as_u16() == 408 {
+        return Err(uncertain_creation());
+    }
+    let body = response.text().map_err(|_| uncertain_creation())?;
     if !status.is_success() {
         return Err(Error::msg(google_error(
             &body,
             "Google Calendar could not create the event.",
         )));
     }
-    let parsed: GoogleEvent = serde_json::from_str(&body)
-        .map_err(|_| Error::msg("Google Calendar returned an unreadable reply."))?;
-    event_from_google(parsed)
-        .ok_or_else(|| Error::msg("Google Calendar created an event DeskSignal could not read."))
+    let parsed: GoogleEvent = serde_json::from_str(&body).map_err(|_| uncertain_creation())?;
+    event_from_google(parsed).ok_or_else(uncertain_creation)
 }
 
 #[derive(Deserialize)]
@@ -291,6 +323,7 @@ fn event_from_google(event: GoogleEvent) -> Option<CalendarEvent> {
 }
 
 pub struct PendingGoogleConnect {
+    session: u64,
     pub authorization_url: String,
     redirect_uri: String,
     verifier: String,

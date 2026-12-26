@@ -64,6 +64,7 @@ fn main() {
             "conversations.list" => emit(
                 &mut stdout,
                 &json!({"id": id, "result": {"conversations": [{
+                    "accountPath": "/web/u/0",
                     "conversationId": "42",
                     "name": "Alex",
                     "snippet": "hello",
@@ -71,6 +72,10 @@ fn main() {
                     "muted": false,
                     "time": "9:41 PM"
                 }]}}),
+            ),
+            "messages.list" | "send" if parsed.pointer("/params/accountPath").and_then(Value::as_str) != Some("/web/u/0") => emit(
+                &mut stdout,
+                &json!({"id": id, "error": {"code": "interrupted", "message": "Account changed."}}),
             ),
             "messages.list" => emit(
                 &mut stdout,
@@ -93,7 +98,15 @@ fn main() {
                         let _ = writeln!(file, "{text}");
                     }
                 }
-                if text == "unknown" {
+                if text == "exit" {
+                    return;
+                } else if text == "silent" {
+                    continue;
+                } else if text == "empty" {
+                    emit(&mut stdout, &json!({"id": id, "result": {}}));
+                } else if text == "internal" {
+                    emit(&mut stdout, &json!({"id": id, "error": {"code":"internal", "message":"Error"}}));
+                } else if text == "unknown" {
                     emit(
                         &mut stdout,
                         &json!({"id": id, "result": {"status": "unknown", "messageId": null, "kind": null, "conversationId": "42"}}),
