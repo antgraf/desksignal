@@ -8,6 +8,7 @@ type MailMessage = {
   snippet: string;
   otp: string | null;
   action: string;
+  classifiedAction: string;
   receivedAt: string;
 };
 

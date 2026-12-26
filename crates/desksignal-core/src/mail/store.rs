@@ -13,6 +13,7 @@ pub struct StoredMailMessage {
     pub snippet: String,
     pub otp: Option<String>,
     pub action: String,
+    pub classified_action: String,
     pub received_at: String,
 }
 
@@ -44,14 +45,15 @@ pub fn upsert_mail_message(
     message: &StoredMailMessage,
 ) -> Result<bool> {
     let changed = conn.execute(
-        "INSERT INTO inbox_messages (uid, sender, subject, snippet, otp, action, received_at, account, validity)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO inbox_messages (uid, sender, subject, snippet, otp, action, classified_action, received_at, account, validity)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(account, validity, uid) DO UPDATE SET
             sender = excluded.sender,
             subject = excluded.subject,
             snippet = excluded.snippet,
             otp = excluded.otp,
             action = excluded.action,
+            classified_action = excluded.classified_action,
             received_at = excluded.received_at",
         params![
             message.uid,
@@ -60,6 +62,7 @@ pub fn upsert_mail_message(
             message.snippet,
             message.otp,
             message.action,
+            message.classified_action,
             message.received_at, account, validity
         ],
     )?;
@@ -73,7 +76,7 @@ pub fn list_mail_messages(
     limit: u32,
 ) -> Result<Vec<StoredMailMessage>> {
     let mut stmt = conn.prepare(
-        "SELECT uid, sender, subject, snippet, otp, action, received_at
+        "SELECT uid, sender, subject, snippet, otp, action, classified_action, received_at
          FROM inbox_messages WHERE account=?2 AND validity=?3 ORDER BY uid DESC LIMIT ?1",
     )?;
     let rows = stmt.query_map(params![limit, account, validity], |row| {
@@ -84,7 +87,8 @@ pub fn list_mail_messages(
             snippet: row.get(3)?,
             otp: row.get(4)?,
             action: row.get(5)?,
-            received_at: row.get(6)?,
+            classified_action: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+            received_at: row.get(7)?,
         })
     })?;
     let mut messages = Vec::new();
@@ -146,7 +150,7 @@ pub fn delete_mail_rule(conn: &Connection, account: &str, id: i64) -> Result<()>
 pub fn reapply_rules(conn: &Connection, account: &str, validity: u32) -> Result<()> {
     let rules = list_mail_rules(conn, account)?;
     let mut read = conn.prepare(
-        "SELECT uid, sender, subject, otp, action FROM inbox_messages
+        "SELECT uid, sender, subject, otp, action, classified_action FROM inbox_messages
          WHERE account=?1 AND validity=?2 AND uid>?3 ORDER BY uid LIMIT 256",
     )?;
     let mut update = conn.prepare(
@@ -159,13 +163,25 @@ pub fn reapply_rules(conn: &Connection, account: &str, validity: u32) -> Result<
         let mut changes = Vec::new();
         while let Some(row) = rows.next()? {
             last = row.get(0)?;
-            let action = crate::mail::rules::decide(
-                &row.get::<_, String>(1)?,
-                &row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?.as_deref(),
-                &rules,
-            );
-            if action.as_str() != row.get::<_, String>(4)? {
+            let sender = row.get::<_, String>(1)?;
+            let subject = row.get::<_, String>(2)?;
+            let otp = row.get::<_, Option<String>>(3)?;
+            let classified = row
+                .get::<_, Option<String>>(5)?
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| {
+                    crate::mail::rules::decide(&sender, &subject, otp.as_deref(), &[])
+                        .as_str()
+                        .to_string()
+                });
+            let action = if rules.iter().any(|rule| rule.matches(&sender, &subject)) {
+                crate::mail::rules::decide(&sender, &subject, otp.as_deref(), &rules)
+                    .as_str()
+                    .to_string()
+            } else {
+                classified
+            };
+            if action != row.get::<_, String>(4)? {
                 changes.push((last, action));
             }
         }
@@ -174,7 +190,7 @@ pub fn reapply_rules(conn: &Connection, account: &str, validity: u32) -> Result<
             break;
         }
         for (uid, action) in changes {
-            update.execute(params![action.as_str(), uid, account, validity])?;
+            update.execute(params![action, uid, account, validity])?;
         }
     }
     Ok(())
@@ -196,6 +212,7 @@ mod tests {
             snippet: "Use the code to sign in.".into(),
             otp: Some("441122".into()),
             action: "otp".into(),
+            classified_action: "otp".into(),
             received_at: "2026-12-23T00:00:00Z".into(),
         };
         upsert_mail_message(&conn, "a", 1, &message).unwrap();

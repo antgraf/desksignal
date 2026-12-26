@@ -52,7 +52,11 @@ The page consumes the original notification in
 
 **Implemented.** Startup events queue until the shell manages app state.
 `SmsStorage` in `src/events.rs` retries failed inserts after 200 and 800 ms
-outside the database lock. Only a new insert enables a notification.
+outside the database lock. With M5, `SmsStorage::triage` in `src/filter/sms.rs`
+applies sender rules and filtering once after a new insert. A duplicate or
+silenced message does not notify. Run
+`cargo test -p desksignal-core sms_retry_filters_once_and_preserves_sender_rules`
+for the combined path and see the [M5 SMS checks](../m5-windows-test.md#sms).
 `smsStorageWarning` reports retry or failure count for the current
 session. The queue and count are in memory and do not survive process exit.
 Run `cargo test -p desksignal-core events::tests` and the helper tests

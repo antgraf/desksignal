@@ -20,6 +20,7 @@ pub use gmail::{GMAIL_IMAP_HOST, GMAIL_IMAP_PORT};
 pub use oauth::{OAuthEndpoints, OauthWizard};
 pub use otp::extract_otp;
 pub use rules::{MailRule, MailRuleAction};
+pub(crate) use rules::decide;
 pub use runtime::{MailRuntime, MailSnapshot};
 pub use store::{
     delete_mail_rule, list_mail_messages, list_mail_rules, reapply_rules as reapply_mail_rules,

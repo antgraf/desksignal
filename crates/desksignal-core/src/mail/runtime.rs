@@ -4,6 +4,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::filter::FilterEngine;
 use crate::mail::connector::{GmailConnector, MailAuth, MailConnector, MailMessage};
 use crate::mail::oauth::{
     clear_mail_auth, clear_mail_secrets, has_refresh_token, stored_app_password, stored_email,
@@ -11,7 +12,7 @@ use crate::mail::oauth::{
 };
 use crate::mail::otp::extract_otp;
 use crate::mail::rfc822::snippet;
-use crate::mail::rules::{decide, MailRule, MailRuleAction};
+use crate::mail::rules::{MailRule, MailRuleAction};
 use crate::mail::store::{
     delete_mail_rule, list_mail_messages, list_mail_rules, mail_cursor, reapply_rules,
     save_mail_rule, set_mail_cursor, upsert_mail_message, StoredMailMessage,
@@ -45,15 +46,18 @@ pub struct MailRuntime {
     // database never wait for this lock, even during a slow OAuth exchange.
     connector: Mutex<GmailConnector>,
     session: Mutex<Session>,
+    filter: Arc<FilterEngine>,
 }
 
 impl MailRuntime {
     pub fn new(secrets: Arc<dyn SecretStore>) -> Self {
+        let filter = Arc::new(FilterEngine::production(secrets.clone()));
         Self {
             secrets,
             wizard: OauthWizard::new(),
             connector: Mutex::new(GmailConnector::gmail()),
             session: Mutex::default(),
+            filter,
         }
     }
 
@@ -63,12 +67,24 @@ impl MailRuntime {
         imap_port: u16,
         endpoints: OAuthEndpoints,
     ) -> Self {
+        // Existing Gmail tests stay on rules. Filter tests inject a fake evaluator.
+        let filter = Arc::new(FilterEngine::rules_only(secrets.clone()));
         Self {
             secrets,
             wizard: OauthWizard::with_endpoints(endpoints),
             connector: Mutex::new(GmailConnector::at(imap_host, imap_port, false)),
             session: Mutex::default(),
+            filter,
         }
+    }
+
+    pub fn with_filter(mut self, filter: Arc<FilterEngine>) -> Self {
+        self.filter = filter;
+        self
+    }
+
+    pub fn filter(&self) -> &FilterEngine {
+        &self.filter
     }
 
     fn ensure_signed_out(&self) -> Result<()> {
@@ -136,6 +152,9 @@ impl MailRuntime {
     pub fn poll(&self, db: &Mutex<Connection>, notify: impl Fn(&StoredMailMessage)) -> Result<()> {
         let mut connector = self.connector.lock().expect("mail lock");
         let result = self.sync(&mut connector, db, notify);
+        if result.is_ok() {
+            let _ = self.filter.retry_queue(db);
+        }
         if let Err(err) = &result {
             let mut session = self.session.lock().expect("session lock");
             session.active = None;
@@ -205,16 +224,31 @@ impl MailRuntime {
                 break;
             }
             let next = fetched.iter().map(|message| message.uid).max().unwrap_or(0);
-            // Decode and scan potentially large messages outside the SQLite lock.
-            let mut stored: Vec<_> = fetched.into_iter().map(summarize).collect();
+            // Decode, redact, and classify outside the SQLite lock. Bodies are not stored.
+            let rules = list_mail_rules(&*db.lock().expect("database lock"), &email)?;
+            let mut stored = Vec::new();
+            for message in fetched {
+                let body = message.body.clone();
+                let mut row = summarize(message);
+                let decision = self.filter.classify_mail(
+                    db,
+                    &email,
+                    validity,
+                    row.uid,
+                    &row.sender,
+                    &row.subject,
+                    &body,
+                    row.otp.as_deref(),
+                    &rules,
+                )?;
+                row.action = decision.action;
+                row.classified_action = decision.classified_action;
+                stored.push(row);
+            }
             {
                 let db = db.lock().expect("database lock");
                 let tx = db.unchecked_transaction()?;
-                let rules = list_mail_rules(&tx, &email)?;
-                for row in &mut stored {
-                    row.action = decide(&row.sender, &row.subject, row.otp.as_deref(), &rules)
-                        .as_str()
-                        .to_string();
+                for row in &stored {
                     upsert_mail_message(&tx, &email, validity, row)?;
                 }
                 set_mail_cursor(&tx, &email, validity, next)?;
@@ -326,6 +360,7 @@ fn summarize(message: MailMessage) -> StoredMailMessage {
         snippet: snippet(&message.body),
         otp,
         action: String::new(),
+        classified_action: String::new(),
         received_at: message.received_at,
     }
 }

@@ -33,6 +33,8 @@ async function desktop(t, options = {}) {
             return { helper: { state: window.helperState }, settings: {}, events: [],
               smsStorageWarning: options.warning };
           case "mail_snapshot": return {};
+          case "sms_list_rules": return [];
+          case "filter_status": return { backend: "local", queued: 0 };
           case "calendar_status": return { connected: !!options.calendar, hasClient: true };
           case "connect_google_calendar": throw new Error("No fresh refresh token");
           case "list_calendar_events": return [];
