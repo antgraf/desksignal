@@ -293,6 +293,34 @@ fn list_calendar_events_reads_the_provider() {
 }
 
 #[test]
+fn surface_otp_compares_mail_and_sms_times() {
+    let (_dir, db) = db();
+    insert_sms(&db, "Your verification code is 111111");
+    let mut mail = mail_with_otp();
+    mail.otp = Some("222222".into());
+    mail.subject = "Your verification code is 222222".into();
+    mail.received_at = "26-Dec-2026 13:00:00 +0000".into();
+    let fake = Arc::new(FakeChatProvider::scripted(vec![
+        FakeChatProvider::tool("1", "surface_otp", "{}"),
+        FakeChatProvider::text("The code is on screen."),
+    ]));
+    let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
+    let snapshot = runtime
+        .ask(
+            &db,
+            &[mail],
+            &MemoryCalendar::new(),
+            &settings(),
+            "Show my latest code",
+        )
+        .unwrap();
+    assert_eq!(snapshot.surfaced_otp.unwrap().code, "222222");
+    let recorded = fake.recorded_json();
+    assert!(!recorded.contains("111111"));
+    assert!(!recorded.contains("222222"));
+}
+
+#[test]
 fn completions_url_accepts_cloud_and_ollama_bases() {
     assert_eq!(
         completions_url("https://api.openai.com/v1").unwrap(),

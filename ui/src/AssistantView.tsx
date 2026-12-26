@@ -88,7 +88,15 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
   async function saveChatSettings() {
     if (!settings) return;
     await run(async () => {
-      const next = await invoke<Settings>("save_app_settings", { settings });
+      const latest = await invoke<{ settings: Settings }>("get_snapshot");
+      const next = await invoke<Settings>("save_app_settings", {
+        settings: {
+          ...latest.settings,
+          chatProvider: settings.chatProvider,
+          chatBaseUrl: settings.chatBaseUrl,
+          chatModel: settings.chatModel,
+        },
+      });
       setSettings(next);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 1500);
@@ -114,8 +122,13 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
     if (!draft.trim()) return;
     const text = draft;
     await run(async () => {
-      setSnapshot(await invoke<AssistantSnapshot>("assistant_ask", { text }));
-      setDraft("");
+      try {
+        setSnapshot(await invoke<AssistantSnapshot>("assistant_ask", { text }));
+        setDraft("");
+      } catch (err) {
+        setSnapshot(await invoke<AssistantSnapshot>("assistant_snapshot"));
+        throw err;
+      }
     });
   }
 
@@ -139,9 +152,12 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
     setSettings((current) => {
       if (!current) return current;
       const chatBaseUrl =
-        chatProvider === "ollama" && !current.chatBaseUrl.trim()
+        chatProvider === "ollama" &&
+        (!current.chatBaseUrl.trim() || current.chatBaseUrl.includes("api.openai.com"))
           ? "http://127.0.0.1:11434/v1"
-          : current.chatBaseUrl;
+          : chatProvider === "cloud" && current.chatBaseUrl.includes("127.0.0.1:11434")
+            ? ""
+            : current.chatBaseUrl;
       return { ...current, chatProvider, chatBaseUrl };
     });
   }

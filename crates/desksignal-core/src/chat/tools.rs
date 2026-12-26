@@ -243,7 +243,7 @@ fn latest_otp(db: &Mutex<Connection>, mail: &[StoredMailMessage]) -> Result<Opti
     let mail_hit = mail.iter().find_map(mail_otp);
     Ok(match (sms_hit, mail_hit) {
         (Some(sms), Some(mail)) => {
-            if sms.received_at >= mail.received_at {
+            if received_at_key(&sms.received_at) >= received_at_key(&mail.received_at) {
                 Some(sms)
             } else {
                 Some(mail)
@@ -253,6 +253,16 @@ fn latest_otp(db: &Mutex<Connection>, mail: &[StoredMailMessage]) -> Result<Opti
         (None, Some(mail)) => Some(mail),
         (None, None) => None,
     })
+}
+
+fn received_at_key(value: &str) -> i64 {
+    if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(value) {
+        return parsed.timestamp();
+    }
+    if let Ok(parsed) = chrono::DateTime::parse_from_str(value, "%d-%b-%Y %H:%M:%S %z") {
+        return parsed.timestamp();
+    }
+    0
 }
 
 fn sms_otp(event: StoredSmsEvent) -> Option<SurfacedOtp> {

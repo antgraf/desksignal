@@ -202,7 +202,16 @@ export function App() {
   async function save() {
     if (!draft) return;
     await run(async () => {
-      const settings = await invoke<Settings>("save_app_settings", { settings: draft });
+      const latest = await invoke<Snapshot>("get_snapshot");
+      const settings = await invoke<Settings>("save_app_settings", {
+        settings: {
+          ...latest.settings,
+          launchAtLogin: draft.launchAtLogin,
+          notificationsEnabled: draft.notificationsEnabled,
+          helperPath: draft.helperPath,
+          classifierBackend: draft.classifierBackend,
+        },
+      });
       setDraft(settings);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 1500);
