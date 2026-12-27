@@ -47,6 +47,11 @@ label {
   gap: 10px;
 }
 
+.card.warning {
+  border-color: #c9843a;
+  background: #2a2116;
+}
+
 .state {
   font-size: 1.35rem;
   font-weight: 650;

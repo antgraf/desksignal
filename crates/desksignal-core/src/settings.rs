@@ -18,6 +18,9 @@ pub struct Settings {
     pub chat_base_url: String,
     /// User-supplied model id. DeskSignal does not require a vendor.
     pub chat_model: String,
+    /// First-run acknowledgment of Google Messages web automation risk.
+    #[serde(default)]
+    pub messages_risk_acknowledged: bool,
 }
 
 impl Default for Settings {
@@ -30,6 +33,7 @@ impl Default for Settings {
             chat_provider: "cloud".into(),
             chat_base_url: String::new(),
             chat_model: String::new(),
+            messages_risk_acknowledged: false,
         }
     }
 }
@@ -80,6 +84,8 @@ pub fn load_settings(conn: &Connection) -> Result<Settings> {
     settings.chat_provider = read_text(conn, "chat_provider")?.unwrap_or_else(|| "cloud".into());
     settings.chat_base_url = read_text(conn, "chat_base_url")?.unwrap_or_default();
     settings.chat_model = read_text(conn, "chat_model")?.unwrap_or_default();
+    settings.messages_risk_acknowledged =
+        read_bool(conn, "messages_risk_acknowledged")?.unwrap_or(false);
     settings.normalized()
 }
 
@@ -108,6 +114,15 @@ pub fn save_settings(conn: &Connection, settings: &Settings) -> Result<Settings>
     write_text(conn, "chat_provider", &settings.chat_provider)?;
     write_text(conn, "chat_base_url", &settings.chat_base_url)?;
     write_text(conn, "chat_model", &settings.chat_model)?;
+    write_text(
+        conn,
+        "messages_risk_acknowledged",
+        if settings.messages_risk_acknowledged {
+            "true"
+        } else {
+            "false"
+        },
+    )?;
     Ok(settings)
 }
 
@@ -163,10 +178,19 @@ mod tests {
                 chat_provider: "cloud".into(),
                 chat_base_url: String::new(),
                 chat_model: String::new(),
+                messages_risk_acknowledged: true,
             },
         )
         .unwrap();
         assert_eq!(saved.helper_path, "C:\\Tools\\desksignal-messages.exe");
+        assert!(saved.messages_risk_acknowledged);
         assert_eq!(load_settings(&conn).unwrap(), saved);
+    }
+
+    #[test]
+    fn missing_risk_flag_stays_unacknowledged() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open_database(&dir.path().join("desksignal.db")).unwrap();
+        assert!(!load_settings(&conn).unwrap().messages_risk_acknowledged);
     }
 }

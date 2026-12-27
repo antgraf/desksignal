@@ -12,6 +12,7 @@ type Settings = {
   chatProvider: string;
   chatBaseUrl: string;
   chatModel: string;
+  messagesRiskAcknowledged?: boolean;
 };
 
 type HelperSnapshot = {
@@ -252,6 +253,14 @@ export function App() {
     });
   }
 
+  async function acknowledgeRisk() {
+    await run(async () => {
+      const settings = await invoke<Settings>("acknowledge_messages_risk");
+      setDraft((current) => (current ? { ...current, ...settings } : settings));
+      await load();
+    });
+  }
+
   const helper = snapshot?.helper;
   const stateLabel = helper ? (STATE_TEXT[helper.state] ?? helper.state) : "Starting";
 
@@ -265,8 +274,32 @@ export function App() {
         </p>
       </header>
 
+      {snapshot && !snapshot.settings.messagesRiskAcknowledged ? (
+        <section className="card warning" aria-labelledby="messages-risk-title">
+          <h2 id="messages-risk-title">Google Messages account risk</h2>
+          <p>
+            DeskSignal drives the official Google Messages website from this PC. Google offers no API for
+            that. Automating the web client can conflict with Google&apos;s Terms of Service and can put the
+            Google account at risk, including a lock or restriction. This is for personal use.
+          </p>
+          <p>
+            DeskSignal sends a text only when you choose <strong>Send reply</strong> or confirm a draft in
+            the assistant. It does not send messages on its own.
+          </p>
+          <div className="row">
+            <button type="button" disabled={busy} onClick={() => void acknowledgeRisk()}>
+              I understand the account risk
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       <section className="card">
         <h2>Messages helper</h2>
+        <p className="muted">
+          Using Google Messages here is unofficial web automation. It carries Terms of Service and account
+          risk. Sends stay under your control: nothing is sent until you choose Send or Confirm.
+        </p>
         <div className="state">{stateLabel}</div>
         <p className="muted">{helper?.trayLabel ?? "DeskSignal"}</p>
         <p>Version: {helper?.version ?? "unknown"}</p>

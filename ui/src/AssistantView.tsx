@@ -9,6 +9,7 @@ type Settings = {
   chatProvider: string;
   chatBaseUrl: string;
   chatModel: string;
+  messagesRiskAcknowledged?: boolean;
 };
 
 type VisibleMessage = {

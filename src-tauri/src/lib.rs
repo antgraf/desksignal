@@ -182,6 +182,28 @@ fn send_reply(
 }
 
 #[tauri::command]
+fn acknowledge_messages_risk(state: State<AppState>) -> Result<Settings, String> {
+    let mut settings = state
+        .settings
+        .lock()
+        .map_err(|_| "Settings are unavailable.".to_string())?
+        .clone();
+    settings.messages_risk_acknowledged = true;
+    let saved = {
+        let db = state
+            .db
+            .lock()
+            .map_err(|_| "The database is unavailable.".to_string())?;
+        save_settings(&db, &settings).map_err(|err| err.to_string())?
+    };
+    *state
+        .settings
+        .lock()
+        .map_err(|_| "Settings are unavailable.".to_string())? = saved.clone();
+    Ok(saved)
+}
+
+#[tauri::command]
 fn save_app_settings(state: State<AppState>, settings: Settings) -> Result<Settings, String> {
     let saved = {
         let db = state
@@ -528,6 +550,7 @@ pub fn run() {
             list_messages,
             send_reply,
             save_app_settings,
+            acknowledge_messages_risk,
             test_notification,
             open_google_setup_link,
             calendar_status,

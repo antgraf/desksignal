@@ -26,12 +26,17 @@ async function desktop(t, options = {}) {
     window.retries = [];
     window.helperState = "ready";
     window.accountPath = "/web/u/0";
+    window.riskAcknowledged = options.riskAcknowledged !== false;
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
         switch (command) {
           case "get_snapshot":
-            return { helper: { state: window.helperState }, settings: {}, events: [],
-              smsStorageWarning: options.warning };
+            return { helper: { state: window.helperState }, settings: {
+              messagesRiskAcknowledged: window.riskAcknowledged,
+            }, events: [], smsStorageWarning: options.warning };
+          case "acknowledge_messages_risk":
+            window.riskAcknowledged = true;
+            return { messagesRiskAcknowledged: true };
           case "mail_snapshot": return {};
           case "sms_list_rules": return [];
           case "filter_status": return { backend: "local", queued: 0 };
@@ -159,6 +164,17 @@ test("session loss during send preserves only the uncertainty warning", async t 
   assert.equal(await reply.inputValue(), "");
   assert.equal(await page.getByText("Alpha only").count(), 0);
   assert.equal((await sends()).length, 1);
+});
+
+test("first run shows the Google Messages account-risk warning until it is acknowledged", async t => {
+  const { page, click } = await desktop(t, { riskAcknowledged: false });
+  await page.getByRole("heading", { name: "Google Messages account risk" }).waitFor();
+  await page.getByText(/Terms of Service and can put the Google account at risk/).waitFor();
+  await page.getByText(/sends a text only when you choose/).waitFor();
+  await click("I understand the account risk");
+  await page.getByRole("heading", { name: "Google Messages account risk" }).waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.riskAcknowledged), true);
+  await page.getByText(/Sends stay under your control/).waitFor();
 });
 
 test("incoming storage failures are visible in the desktop", async t => {
