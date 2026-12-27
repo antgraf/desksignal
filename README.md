@@ -50,6 +50,12 @@ npx tauri build
 
 On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, Jev filtering against a fake evaluator, and assistant tools against a fake chat provider. A Windows zip is produced with `scripts/package-m6-win.sh` after the Messages helper has been published. A send that returns `unknown` is not retried. Tests do not call the live Gateway or a live chat model.
 
+## Continuous integration
+
+[GitHub Actions](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`.
+Linux runs the Rust core tests and both Chrome suites (`ui` and `sms-web-helper/page`).
+Windows builds the UI and Tauri app without packaging an installer, builds the Messages solution, and runs its .NET tests.
+
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
