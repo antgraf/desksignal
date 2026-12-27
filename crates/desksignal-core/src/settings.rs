@@ -12,6 +12,12 @@ pub struct Settings {
     pub helper_path: String,
     /// `cloud` uses TypeSafe Jev. `local` uses the on-device stub.
     pub classifier_backend: String,
+    /// `cloud` is any OpenAI-compatible HTTP endpoint. `ollama` is the local option.
+    pub chat_provider: String,
+    /// User-supplied OpenAI-compatible base URL.
+    pub chat_base_url: String,
+    /// User-supplied model id. DeskSignal does not require a vendor.
+    pub chat_model: String,
 }
 
 impl Default for Settings {
@@ -21,6 +27,9 @@ impl Default for Settings {
             notifications_enabled: true,
             helper_path: String::new(),
             classifier_backend: "cloud".into(),
+            chat_provider: "cloud".into(),
+            chat_base_url: String::new(),
+            chat_model: String::new(),
         }
     }
 }
@@ -34,6 +43,17 @@ impl Settings {
         self.classifier_backend = self.classifier_backend.trim().to_ascii_lowercase();
         if self.classifier_backend != "cloud" && self.classifier_backend != "local" {
             return Err(Error::msg("Choose cloud Jev or the local classifier."));
+        }
+        self.chat_provider = self.chat_provider.trim().to_ascii_lowercase();
+        if self.chat_provider != "cloud" && self.chat_provider != "ollama" {
+            return Err(Error::msg(
+                "Choose an OpenAI-compatible cloud endpoint or Ollama.",
+            ));
+        }
+        self.chat_base_url = self.chat_base_url.trim().to_string();
+        self.chat_model = self.chat_model.trim().to_string();
+        if self.chat_base_url.contains('\0') || self.chat_model.contains('\0') {
+            return Err(Error::msg("The chat settings are not valid."));
         }
         Ok(self)
     }
@@ -50,31 +70,52 @@ impl Settings {
 
 pub fn load_settings(conn: &Connection) -> Result<Settings> {
     let mut settings = Settings::default();
-    settings.launch_at_login = read_bool(conn, "launch_at_login")?.unwrap_or(settings.launch_at_login);
+    settings.launch_at_login =
+        read_bool(conn, "launch_at_login")?.unwrap_or(settings.launch_at_login);
     settings.notifications_enabled =
         read_bool(conn, "notifications_enabled")?.unwrap_or(settings.notifications_enabled);
     settings.helper_path = read_text(conn, "helper_path")?.unwrap_or_default();
     settings.classifier_backend =
         read_text(conn, "classifier_backend")?.unwrap_or_else(|| "cloud".into());
+    settings.chat_provider = read_text(conn, "chat_provider")?.unwrap_or_else(|| "cloud".into());
+    settings.chat_base_url = read_text(conn, "chat_base_url")?.unwrap_or_default();
+    settings.chat_model = read_text(conn, "chat_model")?.unwrap_or_default();
     settings.normalized()
 }
 
 pub fn save_settings(conn: &Connection, settings: &Settings) -> Result<Settings> {
     let settings = settings.clone().normalized()?;
-    write_text(conn, "launch_at_login", if settings.launch_at_login { "true" } else { "false" })?;
+    write_text(
+        conn,
+        "launch_at_login",
+        if settings.launch_at_login {
+            "true"
+        } else {
+            "false"
+        },
+    )?;
     write_text(
         conn,
         "notifications_enabled",
-        if settings.notifications_enabled { "true" } else { "false" },
+        if settings.notifications_enabled {
+            "true"
+        } else {
+            "false"
+        },
     )?;
     write_text(conn, "helper_path", &settings.helper_path)?;
     write_text(conn, "classifier_backend", &settings.classifier_backend)?;
+    write_text(conn, "chat_provider", &settings.chat_provider)?;
+    write_text(conn, "chat_base_url", &settings.chat_base_url)?;
+    write_text(conn, "chat_model", &settings.chat_model)?;
     Ok(settings)
 }
 
 fn read_text(conn: &Connection, key: &str) -> Result<Option<String>> {
     let value = conn
-        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0))
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
         .optional()?;
     Ok(value)
 }
@@ -83,7 +124,11 @@ fn read_bool(conn: &Connection, key: &str) -> Result<Option<bool>> {
     Ok(match read_text(conn, key)?.as_deref() {
         Some("true") => Some(true),
         Some("false") => Some(false),
-        Some(other) => return Err(Error::msg(format!("Setting {key} has an unexpected value: {other}"))),
+        Some(other) => {
+            return Err(Error::msg(format!(
+                "Setting {key} has an unexpected value: {other}"
+            )))
+        }
         None => None,
     })
 }
@@ -115,6 +160,9 @@ mod tests {
                 notifications_enabled: false,
                 helper_path: "  C:\\Tools\\desksignal-messages.exe  ".into(),
                 classifier_backend: "cloud".into(),
+                chat_provider: "cloud".into(),
+                chat_base_url: String::new(),
+                chat_model: String::new(),
             },
         )
         .unwrap();

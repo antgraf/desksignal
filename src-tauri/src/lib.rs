@@ -1,3 +1,4 @@
+mod chat;
 mod filter;
 mod mail;
 mod platform;
@@ -9,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use desksignal_core::{
     app_data_dir, create_with_reminder, database_path, fire_due_reminders, list_reminders,
     list_sms_events, load_oauth_client, load_settings, resolve_helper_path, save_settings,
-    schedule_event_reminder, utc_now_rfc3339, Autostart, CalendarCreation, CalendarEvent,
-    CalendarProvider, CalendarReminder, Conversation, FilterEngine, GoogleCalendar,
+    schedule_event_reminder, utc_now_rfc3339, AssistantRuntime, Autostart, CalendarCreation,
+    CalendarEvent, CalendarProvider, CalendarReminder, Conversation, FilterEngine, GoogleCalendar,
     GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, MailRuntime, NewCalendarEvent,
     Notifier, SendResult, Settings, SmsMessage, SmsStorage, StoredSmsEvent, Tray,
 };
@@ -37,6 +38,7 @@ pub(crate) struct AppState {
     calendar: Arc<GoogleCalendar>,
     pub(crate) mail: MailRuntime,
     pub(crate) filter: FilterEngine,
+    pub(crate) assistant: AssistantRuntime,
 }
 
 #[derive(serde::Serialize)]
@@ -196,6 +198,7 @@ fn save_app_settings(state: State<AppState>, settings: Settings) -> Result<Setti
         .settings
         .lock()
         .map_err(|_| "Settings are unavailable.".to_string())? = saved.clone();
+    state.assistant.configure(state.secrets.clone(), &saved);
     Ok(saved)
 }
 
@@ -421,10 +424,12 @@ pub fn run() {
             );
 
             let show = MenuItem::with_id(app, "show", "Open DeskSignal", true, None::<&str>)?;
+            let assistant =
+                MenuItem::with_id(app, "assistant", "Open assistant", true, None::<&str>)?;
             let sign_in =
                 MenuItem::with_id(app, "sign-in", "Open Google Messages", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &sign_in, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &assistant, &sign_in, &quit])?;
             let icon = app.default_window_icon().cloned();
             let mut tray = TrayIconBuilder::with_id("main")
                 .menu(&menu)
@@ -432,6 +437,9 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main(app),
+                    "assistant" => {
+                        let _ = chat::show_assistant_window(app);
+                    }
                     "sign-in" => {
                         show_main(app);
                         if let Some(state) = app.try_state::<AppState>() {
@@ -463,6 +471,7 @@ pub fn run() {
             let calendar = GoogleCalendar::new(secrets.clone(), GoogleEndpoints::production())
                 .map_err(|err| err.to_string())?;
             let filter = FilterEngine::production(secrets.clone());
+            let assistant = AssistantRuntime::production(secrets.clone(), &settings);
             let state = AppState {
                 db: Mutex::new(db),
                 settings: settings_handle,
@@ -475,6 +484,7 @@ pub fn run() {
                 calendar: Arc::new(calendar),
                 mail: MailRuntime::new(secrets),
                 filter,
+                assistant,
             };
             publish_tray(&state);
             app.manage(state);
@@ -489,6 +499,15 @@ pub fn run() {
             mail::start_poll(handle);
 
             if let Some(window) = app.get_webview_window("main") {
+                let window_handle = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = window_handle.hide();
+                    }
+                });
+            }
+            if let Some(window) = app.get_webview_window("assistant") {
                 let window_handle = window.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -532,7 +551,16 @@ pub fn run() {
             filter::filter_clear_gateway_key,
             filter::sms_list_rules,
             filter::sms_one_click_rule,
-            filter::sms_delete_rule
+            filter::sms_delete_rule,
+            chat::assistant_snapshot,
+            chat::assistant_save_key,
+            chat::assistant_clear_key,
+            chat::assistant_clear,
+            chat::assistant_ask,
+            chat::assistant_dismiss,
+            chat::assistant_confirm_event,
+            chat::assistant_confirm_sms,
+            chat::open_assistant
         ])
         .build(tauri::generate_context!())
         .expect("DeskSignal failed to start")

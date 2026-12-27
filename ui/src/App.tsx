@@ -9,6 +9,9 @@ type Settings = {
   notificationsEnabled: boolean;
   helperPath: string;
   classifierBackend: string;
+  chatProvider: string;
+  chatBaseUrl: string;
+  chatModel: string;
 };
 
 type HelperSnapshot = {
@@ -225,7 +228,16 @@ export function App() {
   async function save() {
     if (!draft) return;
     await run(async () => {
-      const settings = await invoke<Settings>("save_app_settings", { settings: draft });
+      const latest = await invoke<Snapshot>("get_snapshot");
+      const settings = await invoke<Settings>("save_app_settings", {
+        settings: {
+          ...latest.settings,
+          launchAtLogin: draft.launchAtLogin,
+          notificationsEnabled: draft.notificationsEnabled,
+          helperPath: draft.helperPath,
+          classifierBackend: draft.classifierBackend,
+        },
+      });
       setDraft(settings);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 1500);
@@ -432,6 +444,23 @@ export function App() {
       <FilterView settings={draft} onSettings={setDraft} />
       <MailView />
       <CalendarView />
+      <section className="card">
+        <h2>Quick assistant</h2>
+        <p className="muted">Open a separate chat window. Tools read mail, SMS, and calendar from this app.</p>
+        <div className="row">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await invoke("open_assistant");
+              })
+            }
+          >
+            Open assistant
+          </button>
+        </div>
+      </section>
 
       <section className="card">
         <h2>Settings</h2>

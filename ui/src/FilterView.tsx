@@ -14,6 +14,9 @@ type Settings = {
   notificationsEnabled: boolean;
   helperPath: string;
   classifierBackend: string;
+  chatProvider: string;
+  chatBaseUrl: string;
+  chatModel: string;
 };
 
 export function FilterView({
@@ -73,8 +76,9 @@ export function FilterView({
     setBusy(true);
     setError(null);
     try {
+      const latest = await invoke<{ settings: Settings }>("get_snapshot");
       const saved = await invoke<Settings>("save_app_settings", {
-        settings: { ...settings, classifierBackend },
+        settings: { ...latest.settings, classifierBackend },
       });
       onSettings(saved);
       await load();
