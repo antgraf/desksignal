@@ -51,10 +51,14 @@ The manager coordinates windows within one process.
 
 On first launch without the file, DeskSignal moves the seven legacy preferences
 from SQLite and removes those rows only after writing JSON. Runtime data remains
-in SQLite. The file contains a version and a `settings` object with overrides only.
+in SQLite. The file contains a version and a `preferences` object with overrides only.
+A previous export found at this path is preserved as `settings-backup-*.json`
+for explicit import. Its contents are never applied automatically.
 Missing values follow the bundled defaults. Invalid fields fall back individually.
 Malformed JSON produces a warning and stays untouched until you save or replace
-preferences. Ordinary saves preserve unknown preference fields for newer versions.
+preferences. Recovery keeps Windows startup unchanged and uses local filtering.
+An invalid classifier in the local file also falls back to local filtering.
+Ordinary saves preserve unknown preference fields for newer versions.
 Import and reset replace them.
 
 To add a preference, edit [settings.schema.json](crates/desksignal-core/settings.schema.json)

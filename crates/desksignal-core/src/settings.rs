@@ -82,6 +82,11 @@ impl Settings {
                         values[id] = value;
                         valid += 1;
                     }
+                    Err(_) if !complete && id == "classifierBackend" => {
+                        values[id] = json!("local");
+                        warnings
+                            .push("Invalid classifier. Using local filtering for privacy.".into());
+                    }
                     Err(_) => warnings.push(format!("Invalid {id}. Used the default.")),
                 }
             } else if complete {
@@ -124,6 +129,7 @@ const LEGACY: [(&str, &str); 7] = [
 
 pub struct SettingsManager {
     path: PathBuf,
+    preserve_startup: bool,
     pub current: Settings,
     unknown: Map<String, Value>,
     pub warnings: Vec<String>,
@@ -133,47 +139,70 @@ impl SettingsManager {
     pub fn open(dir: &Path, db: &Connection) -> Result<Self> {
         let path = dir.join("settings.json");
         let mut warnings = Vec::new();
-        let mut migrate = false;
-        let mut input = match fs::read(&path) {
+        let mut preserve_startup = false;
+        let local = match fs::read(&path) {
             Ok(data) => {
                 let file = serde_json::from_slice::<Value>(&data).unwrap_or_default();
-                if let Some(values) = file["settings"].as_object() {
-                    values.clone()
+                // Earlier versions allowed users to choose this path for an export.
+                // Preserve it and never apply backup fields outside the import guards.
+                if file.get("settings").is_some() || file.get("secrets").is_some() {
+                    let mut backup = tempfile::Builder::new()
+                        .prefix("settings-backup-")
+                        .suffix(".json")
+                        .tempfile_in(dir)?;
+                    backup.write_all(&data)?;
+                    backup.as_file().sync_all()?;
+                    let (_, saved) = backup.keep().map_err(|e| e.error)?;
+                    warnings.push(format!("Found a backup instead of local preferences. Preserved it as {}. Use Import settings to restore it.",saved.display()));
+                    None
+                } else if let Some(values) = file["preferences"].as_object() {
+                    Some(values.clone())
                 } else {
-                    warnings.push(
-                        "Could not read settings.json. Using defaults until you save.".into(),
-                    );
-                    Map::new()
+                    preserve_startup = true;
+                    warnings.push("Could not read settings.json. Using local filtering and keeping Windows startup unchanged. Review preferences before saving.".into());
+                    Some(Map::from_iter([(
+                        "classifierBackend".into(),
+                        json!("local"),
+                    )]))
                 }
             }
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                migrate = true;
-                let mut input = Map::new();
-                let mut stmt = db.prepare("SELECT key,value FROM settings")?;
-                let mut rows = stmt.query([])?;
-                while let Some(row) = rows.next()? {
-                    let key: String = row.get(0)?;
-                    if let Some((_, id)) = LEGACY.iter().find(|(old, _)| *old == key) {
-                        let value: String = row.get(1)?;
-                        let value = match *id {
-                            "launchAtLogin" | "notificationsEnabled" => {
-                                value.parse::<bool>().map(Value::Bool).unwrap_or_default()
-                            }
-                            _ => Value::String(value),
-                        };
-                        input.insert(id.to_string(), value);
-                    }
-                }
-                input
-            }
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
         };
+        let migrate = local.is_none();
+        let mut input = if let Some(values) = local {
+            values
+        } else {
+            let mut input = Map::new();
+            let mut stmt = db.prepare("SELECT key,value FROM settings")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let key: String = row.get(0)?;
+                if let Some((_, id)) = LEGACY.iter().find(|(old, _)| *old == key) {
+                    let value: String = row.get(1)?;
+                    let value = match *id {
+                        "launchAtLogin" | "notificationsEnabled" => {
+                            value.parse::<bool>().map(Value::Bool).unwrap_or_default()
+                        }
+                        _ => Value::String(value),
+                    };
+                    input.insert(id.to_string(), value);
+                }
+            }
+            input
+        };
+        if input.get("launchAtLogin").is_some_and(|v| !v.is_boolean()) {
+            preserve_startup = true;
+            input.remove("launchAtLogin");
+            warnings.push("Invalid launchAtLogin. Keeping Windows startup unchanged.".into());
+        }
         let (current, _) = Settings::decode(&input, false, &mut warnings)?;
         for field in fields() {
             input.remove(field["id"].as_str().unwrap());
         }
         let manager = Self {
             path,
+            preserve_startup,
             current,
             unknown: input,
             warnings,
@@ -190,6 +219,17 @@ impl SettingsManager {
             tx.commit()?;
         }
         Ok(manager)
+    }
+
+    pub fn initialize_startup(&mut self, startup: &dyn crate::Autostart) {
+        if self.preserve_startup {
+            if let Ok(enabled) = startup.is_enabled() {
+                self.current.launch_at_login = enabled;
+            }
+        } else if startup.set_enabled(self.current.launch_at_login).is_err() {
+            self.warnings
+                .push("Could not apply launch at login. Check Windows startup settings.".into());
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -224,7 +264,7 @@ impl SettingsManager {
         let mut file = NamedTempFile::new_in(self.path.parent().unwrap())?;
         serde_json::to_writer_pretty(
             &mut file,
-            &json!({"version": SETTINGS_SCHEMA["version"],"settings":values}),
+            &json!({"version": SETTINGS_SCHEMA["version"],"preferences":values}),
         )?;
         file.write_all(b"\n")?;
         file.as_file().sync_all()?;
@@ -296,6 +336,35 @@ mod tests {
     }
 
     #[test]
+    fn previous_backup_at_live_path_is_preserved_and_never_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open_database(&dir.path().join("test.db")).unwrap();
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES('classifier_backend','local')",
+            [],
+        )
+        .unwrap();
+        let backup =
+            br#"{"settings":{"helperPath":"other.exe"},"secrets":{"chat.api_key":"private"}}"#;
+        fs::write(dir.path().join("settings.json"), backup).unwrap();
+        let m = SettingsManager::open(dir.path(), &db).unwrap();
+        assert_eq!(m.current.classifier_backend, "local");
+        assert_eq!(m.current.helper_path, "");
+        assert!(!fs::read_to_string(m.path()).unwrap().contains("private"));
+        let preserved = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .find(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings-backup-")
+            })
+            .unwrap();
+        assert_eq!(fs::read(preserved.path()).unwrap(), backup);
+        assert!(!m.warnings.is_empty());
+    }
+
+    #[test]
     fn patches_merge_and_filter_reads_the_live_backend() {
         let dir = tempfile::tempdir().unwrap();
         let db = open_database(&dir.path().join("test.db")).unwrap();
@@ -319,7 +388,7 @@ mod tests {
         let file: Value = serde_json::from_slice(&fs::read(fresh.path()).unwrap()).unwrap();
         assert_eq!(
             file,
-            json!({"version":1,"settings":{"classifierBackend":"local","chatModel":"my-model"}})
+            json!({"version":1,"preferences":{"classifierBackend":"local","chatModel":"my-model"}})
         );
         for bad in [
             json!({"chatProvider":"unknown"}),
@@ -336,11 +405,20 @@ mod tests {
         let db = open_database(&dir.path().join("test.db")).unwrap();
         let path = dir.path().join("settings.json");
         fs::write(&path, "{").unwrap();
-        let broken = SettingsManager::open(dir.path(), &db).unwrap();
-        assert_eq!(broken.current, Settings::default());
+        let mut broken = SettingsManager::open(dir.path(), &db).unwrap();
+        let startup = MemoryPorts::default();
+        startup.set_enabled(true).unwrap();
+        broken.initialize_startup(&startup);
+        assert!(startup.is_enabled().unwrap());
+        assert!(broken.current.launch_at_login);
+        assert_eq!(broken.current.classifier_backend, "local");
         assert!(!broken.warnings.is_empty());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{");
-        fs::write(&path,json!({"version":2,"settings":{"chatModel":"m","notificationsEnabled":1,"future":true}}).to_string()).unwrap();
+        fs::write(&path, r#"{"preferences":{"classifierBackend":"typo"}}"#).unwrap();
+        let invalid = SettingsManager::open(dir.path(), &db).unwrap();
+        assert_eq!(invalid.current.classifier_backend, "local");
+        assert!(!invalid.warnings.is_empty());
+        fs::write(&path,json!({"version":2,"preferences":{"chatModel":"m","notificationsEnabled":1,"future":true}}).to_string()).unwrap();
         let mut m = SettingsManager::open(dir.path(), &db).unwrap();
         assert!(m.current.notifications_enabled);
         assert_eq!(m.current.chat_model, "m");

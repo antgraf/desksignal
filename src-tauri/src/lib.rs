@@ -389,12 +389,11 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir).map_err(|err| err.to_string())?;
             let db = desksignal_core::open_database(&database_path(&data_dir))
                 .map_err(|err| err.to_string())?;
-            let manager = SettingsManager::open(&data_dir, &db).map_err(|err| err.to_string())?;
-            let settings = manager.current.clone();
-
+            let mut manager = SettingsManager::open(&data_dir, &db).map_err(|err| err.to_string())?;
             let handle = app.handle().clone();
             let autostart = TauriAutostart::new(handle.clone());
-            let _ = autostart.set_enabled(settings.launch_at_login);
+            manager.initialize_startup(&autostart);
+            let settings = manager.current.clone();
 
             let (event_tx, event_rx) = mpsc::channel::<HelperEvent>();
 
