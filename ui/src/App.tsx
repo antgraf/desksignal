@@ -98,6 +98,31 @@ export function App() {
   const [draft, setDraft] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [operation, setOperation] = useState<"Export" | "Import" | "Reset">("Export");
+  const [warnings, setWarnings] = useState<string[]>([]);
+
+  function confirmSettings(action: typeof operation) {
+    setOperation(action);
+    dialog.current?.showModal();
+  }
+
+  async function transfer(includeSecrets = false) {
+    dialog.current?.close();
+    await run(async () => {
+      if (operation === "Export") {
+        await invoke("export_settings", { includeSecrets });
+        return;
+      }
+      const report = await invoke<{ settings: Settings; warnings: string[] } | null>(
+        operation === "Import" ? "import_settings" : "reset_settings",
+      );
+      if (!report) return;
+      setDraft(report.settings);
+      setWarnings(report.warnings);
+      await load();
+    });
+  }
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [thread, setThread] = useState<Thread | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -502,6 +527,9 @@ export function App() {
           <button type="button" disabled={busy} onClick={() => void save()}>
             Save settings
           </button>
+          <button type="button" className="secondary" disabled={busy || !draft} onClick={() => confirmSettings("Export")}>
+            Export settings
+          </button>
           <button type="button" className="secondary" disabled={busy} onClick={() => void notify()}>
             Test notification
           </button>
@@ -509,6 +537,52 @@ export function App() {
         {saved ? <p className="muted">Saved.</p> : null}
         {notifyNote ? <p className="muted">{notifyNote}</p> : null}
       </section>
+
+      <section className="card danger">
+        <h2>Danger area</h2>
+        <p>These actions replace saved preferences and discard unsaved settings.</p>
+        <div className="row">
+          <button disabled={busy || !draft} onClick={() => confirmSettings("Import")}>Import settings</button>
+          <button disabled={busy || !draft} onClick={() => confirmSettings("Reset")}>Reset settings</button>
+        </div>
+        {warnings.length > 0 && (
+          <div role="alert">
+            <strong>Import warnings</strong>
+            <ul>{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+            <button className="secondary" onClick={() => setWarnings([])}>Dismiss</button>
+          </div>
+        )}
+      </section>
+
+      <dialog ref={dialog} aria-labelledby="transfer-title">
+        <div className="card">
+          <h2 id="transfer-title">{operation} settings</h2>
+          {operation === "Export" ? (
+            <p>Export saved preferences with or without secrets? Anyone who can read the file can see
+              included chat and AI Gateway API keys in plain text. Account credentials stay on this device.</p>
+          ) : operation === "Import" ? (
+            <p>Choose only a trusted file. This replaces preferences, including the chat endpoint and
+              cloud filtering choice. Included API keys replace saved keys. Missing settings use defaults.
+              A different chat URL clears the current assistant conversation.</p>
+          ) : (
+            <p>Restore default preferences, including cloud filtering, and disable launch at login?
+              API keys, connected accounts, rules and history will be kept.</p>
+          )}
+          <div className="row">
+            <button className="secondary" onClick={() => dialog.current?.close()}>Cancel</button>
+            {operation === "Export" ? (
+              <>
+                <button onClick={() => void transfer()}>Export without secrets</button>
+                <button className="danger-action" onClick={() => void transfer(true)}>Export with secrets</button>
+              </>
+            ) : (
+              <button className="danger-action" onClick={() => void transfer()}>
+                {operation === "Import" ? "Choose file to import" : "Restore defaults"}
+              </button>
+            )}
+          </div>
+        </div>
+      </dialog>
 
       {error ? <p className="error">{error}</p> : null}
     </main>

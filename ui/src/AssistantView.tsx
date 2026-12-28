@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 type Settings = {
   launchAtLogin: boolean;
@@ -71,7 +72,13 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
   }
 
   useEffect(() => {
-    void load().catch((err) => setError(String(err)));
+    const refresh = () => void load().catch((err) => setError(String(err)));
+    refresh();
+    const stop = listen("settings-replaced", () => {
+      setKey("");
+      refresh();
+    });
+    return () => { void stop.then(unlisten => unlisten()); };
   }, []);
 
   async function run(action: () => Promise<void>) {

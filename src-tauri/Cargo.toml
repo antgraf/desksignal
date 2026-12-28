@@ -27,3 +27,4 @@ tauri-plugin-notification = "2"
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 windows = { version = "0.62", features = ["Win32_UI_Shell"] }
+rfd = { version = "0.15", default-features = false }

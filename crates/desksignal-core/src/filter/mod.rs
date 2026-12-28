@@ -3,6 +3,7 @@
 
 mod engine;
 mod evaluator;
+pub(crate) use evaluator::GATEWAY_SECRET;
 mod fake;
 mod gateway;
 mod local;

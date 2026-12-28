@@ -19,14 +19,18 @@ pub fn filter_status(state: State<AppState>) -> Result<FilterStatus, String> {
 
 #[tauri::command]
 pub fn filter_save_gateway_key(state: State<AppState>, key: String) -> Result<FilterStatus, String> {
+    let guard = crate::settings::lock_configuration(&state)?;
     save_gateway_key(state.secrets.as_ref(), &key).map_err(|err| err.to_string())?;
+    drop(guard);
     let _ = state.filter.retry_queue(&state.db);
     filter_status(state)
 }
 
 #[tauri::command]
 pub fn filter_clear_gateway_key(state: State<AppState>) -> Result<FilterStatus, String> {
+    let guard = crate::settings::lock_configuration(&state)?;
     clear_gateway_key(state.secrets.as_ref()).map_err(|err| err.to_string())?;
+    drop(guard);
     filter_status(state)
 }
 

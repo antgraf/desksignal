@@ -40,6 +40,28 @@ See:
 
 The core is the `desksignal-core` crate. It owns SQLite, settings, and the ports for tray, autostart, notifications, and secrets. `src-tauri` is the Windows tray shell.
 
+### Settings backups on Windows
+
+**Export settings** saves the last saved preferences to a JSON file you choose.
+Choose **Export without secrets** for a preferences-only copy. **Export with secrets**
+includes saved chat and AI Gateway API keys **in plain text**. Protect the file
+and delete it when finished. Keep credentials out of the chat base URL and other
+preference fields. DeskSignal stores preferences in SQLite and keys in Windows
+Credential Manager. Google account credentials, tokens, Messages sessions, rules
+and history are outside the backup.
+
+In **Danger area**, **Import settings** replaces preferences from a trusted file
+(up to 1 MiB). Version 1 contains a `settings` object and optional `secrets`
+with `chat.api_key` and `gateway.api_key`. Included keys go to Credential Manager.
+Omitted keys stay unchanged. Other versions are read field by field. Warnings
+identify missing or invalid preferences restored to defaults and skipped fields.
+Files without any usable fields are rejected. A new helper executable must be set
+manually. A changed chat URL clears the assistant session and requires a replacement
+chat key if one is already saved.
+
+**Reset settings** restores defaults, including notifications on, launch at login
+off and cloud filtering enabled. It keeps saved keys, accounts, rules and history.
+
 ### Windows quick start
 
 On x64 Windows 10 or 11, open a 64-bit terminal at the repo root. Setup needs internet access and WinGet (App Installer from the Microsoft Store) for missing packages. Accept installer elevation prompts. If Windows needs a restart, reboot and run setup again.

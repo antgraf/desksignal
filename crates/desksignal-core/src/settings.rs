@@ -85,6 +85,7 @@ pub fn load_settings(conn: &Connection) -> Result<Settings> {
 
 pub fn save_settings(conn: &Connection, settings: &Settings) -> Result<Settings> {
     let settings = settings.clone().normalized()?;
+    validate_chat_url(&settings.chat_base_url)?;
     write_text(
         conn,
         "launch_at_login",
@@ -109,6 +110,22 @@ pub fn save_settings(conn: &Connection, settings: &Settings) -> Result<Settings>
     write_text(conn, "chat_base_url", &settings.chat_base_url)?;
     write_text(conn, "chat_model", &settings.chat_model)?;
     Ok(settings)
+}
+
+pub(crate) fn validate_chat_url(value: &str) -> Result<()> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    let url = url::Url::parse(value).map_err(|_| Error::msg("Invalid chat base URL."))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(Error::msg("Use an HTTP(S) chat base URL without credentials, query or fragment. Save keys separately."));
+    }
+    Ok(())
 }
 
 fn read_text(conn: &Connection, key: &str) -> Result<Option<String>> {
