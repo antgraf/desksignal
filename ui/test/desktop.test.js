@@ -37,10 +37,11 @@ async function desktop(t, options = {}) {
         switch (command) {
           case "export_settings": window.exports.push(args.includeSecrets); return;
           case "import_settings": return options.importReport ?? null;
-          case "reset_settings": return { settings: { notificationsEnabled: true }, warnings: [] };
+          case "reset_settings": return { settings: { notificationsEnabled: true, theme: "system" }, warnings: [] };
           case "plugin:event|listen": return 1;
           case "assistant_snapshot": return { messages: [], pending: [], status: {} };
           case "save_app_settings": window.patches.push(args.changes); return Object.assign(settings, args.changes);
+          case "get_theme": return settings.theme;
           case "get_snapshot":
             return { helper: { state: window.helperState }, settings, schema: options.schema, events: [],
               smsStorageWarning: options.warning };
@@ -285,4 +286,69 @@ test("assistant schema preserves the Ollama suggestion and submits a patch", asy
   assert.deepEqual(await page.evaluate(() => window.patches), [
     { chatProvider: "ollama", chatBaseUrl: "http://127.0.0.1:11434/v1", chatModel: "model-a" },
   ]);
+});
+
+test("theme follows the OS until overridden and supports discard, save and reset", async t => {
+  const { page, click } = await desktop(t);
+  const theme = value => page.locator('html[data-theme="' + value + '"]').waitFor();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await theme("dark");
+  await page.getByLabel("Light", { exact: true }).check();
+  await theme("light");
+  await click("Discard");
+  await theme("dark");
+  await page.getByLabel("Dark", { exact: true }).check();
+  await click("Save settings");
+  assert.deepEqual(await page.evaluate(() => window.patches), [{ theme: "dark" }]);
+  await page.emulateMedia({ colorScheme: "light" });
+  await theme("dark");
+  await click("Reset settings");
+  await click("Restore defaults");
+  await theme("light");
+});
+
+test("preview preserves reading order, counts and per-recipient drafts without sending", async t => {
+  const { page, click, sends } = await desktop(t);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await click("Preview workspace");
+  const preview = page.getByRole("dialog");
+  const rows = preview.locator("[data-item-id]");
+  await page.keyboard.press("F6");
+  assert.ok(await preview.locator("nav").evaluate(el => el.contains(document.activeElement)));
+  await click("Copy code");
+  await preview.getByText("Copied (demo)").waitFor();
+  assert.equal(await rows.count(), 5);
+  await preview.getByRole("button", { name: "Reply", exact: true }).first().click();
+  await preview.getByText("2 of 5").waitFor();
+  await click("Suggest 15:30");
+  await click("Suggest 15:30");
+  await preview.getByRole("button", { name: "Insert at cursor" }).waitFor();
+  await click("Cancel");
+  const draft = preview.getByRole("textbox");
+  assert.equal(await draft.inputValue(), "Would 15:30 work instead?");
+  await click("Next item");
+  await preview.getByRole("heading", { name: "Northline" }).waitFor();
+  await click("Next item");
+  assert.equal(await draft.inputValue(), "");
+  await click("Previous item");
+  await click("Previous item");
+  assert.equal(await draft.inputValue(), "Would 15:30 work instead?");
+  for (const width of [760, 480]) {
+    await page.setViewportSize({ width, height: 560 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    assert.ok(await draft.isVisible());
+    assert.ok(await preview.getByRole("main").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await click("Details");
+    await preview.getByText("Time conflict").waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await draft.isVisible());
+  }
+  await page.keyboard.press("Alt+ArrowLeft");
+  await preview.getByText("2 need attention", { exact: false }).waitFor();
+  assert.equal(await rows.count(), 2);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("Maya");
+  await preview.locator('[data-item-id="maya"]').click();
+  assert.equal(await draft.inputValue(), "Would 15:30 work instead?");
+  assert.deepEqual(await sends(), []);
 });

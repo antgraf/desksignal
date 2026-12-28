@@ -52,13 +52,32 @@ fn apply(state: &AppState, action: Action<'_>) -> Result<Report, String> {
 }
 
 #[tauri::command]
-pub fn save_app_settings(state: State<AppState>, changes: Patch) -> Result<Settings, String> {
-    Ok(apply(&state, Action::Save(changes))?.settings)
+pub fn get_theme(state: State<AppState>) -> Result<String, String> {
+    state
+        .settings
+        .lock()
+        .map(|manager| manager.current.theme.clone())
+        .map_err(|_| "Settings are unavailable.".into())
+}
+
+#[tauri::command]
+pub fn save_app_settings(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    changes: Patch,
+) -> Result<Settings, String> {
+    let theme_changed = changes.contains_key("theme");
+    let settings = apply(&state, Action::Save(changes))?.settings;
+    if theme_changed {
+        let _ = app.emit_to("assistant", "theme-changed", &settings.theme);
+    }
+    Ok(settings)
 }
 
 #[tauri::command]
 pub fn reset_settings(app: tauri::AppHandle, state: State<AppState>) -> Result<Report, String> {
     let report = apply(&state, Action::Reset)?;
+    let _ = app.emit_to("assistant", "theme-changed", &report.settings.theme);
     let _ = app.emit_to("assistant", "settings-replaced", ());
     Ok(report)
 }
@@ -137,6 +156,7 @@ pub async fn import_settings(
             return Err("Settings files must be 1 MiB or smaller.".into());
         }
         let report = apply(&state, Action::Import(&bytes))?;
+        let _ = app.emit_to("assistant", "theme-changed", &report.settings.theme);
         let _ = app.emit_to("assistant", "settings-replaced", ());
         Ok(Some(report))
     }

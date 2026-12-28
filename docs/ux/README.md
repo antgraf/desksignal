@@ -1,6 +1,6 @@
 # DeskSignal desktop UX vision
 
-**Design proposal for Windows · No application changes.** The screens use fictional data. See the [current capabilities](../../README.md#status) and [product plan](../concept-and-plan.md) for shipped behavior and scope. This proposal extends beyond v0.
+**Design proposal for Windows.** The [workspace preview](../../README.md#try-the-workspace-preview) implements the first stage with sample data. Themes also apply to the live windows. The remaining provider integrations and behaviors below are proposals. The screens use fictional data. See the [current capabilities](../../README.md#status) and [product plan](../concept-and-plan.md) for shipped behavior and scope. This proposal extends beyond v0.
 
 A user opens DeskSignal between meetings. They want to know what needs a response, copy a login code and check whether a proposed call fits. They should be able to do all three without visiting settings, opening a separate calendar or asking an assistant.
 

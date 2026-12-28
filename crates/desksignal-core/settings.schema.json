@@ -5,6 +5,15 @@
       "id": "general",
       "label": "General",
       "settings": [
+        {
+          "id": "theme", "type": "choice", "label": "Theme", "default": "system",
+          "options": [
+            { "value": "system", "label": "System" },
+            { "value": "light", "label": "Light" },
+            { "value": "dark", "label": "Dark" }
+          ],
+          "description": "Preview here. Save settings to apply the theme to both windows."
+        },
         { "id": "launchAtLogin", "type": "bool", "label": "Launch at login", "default": false },
         { "id": "notificationsEnabled", "type": "bool", "label": "Notifications", "default": true },
         {
