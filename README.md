@@ -40,6 +40,21 @@ See:
 
 The core is the `desksignal-core` crate. It owns SQLite, settings, and the ports for tray, autostart, notifications, and secrets. `src-tauri` is the Windows tray shell.
 
+### Windows quick start
+
+On x64 Windows 10 or 11, open a 64-bit terminal at the repo root. Setup needs internet access and WinGet (App Installer from the Microsoft Store) for missing packages. Accept installer elevation prompts. If Windows needs a restart, reboot and run setup again.
+
+| Command | What it does |
+| --- | --- |
+| `.\setup.bat` | Installs missing tools and restores npm, Cargo and NuGet dependencies. Rerun after changing lockfiles. |
+| `.\build.bat` | Builds the release UI, Tauri app and Messages solution. Places `desksignal.exe` and the self-contained `desksignal-messages.exe` in `target\x86_64-pc-windows-msvc\release` without an installer. |
+| `.\test.bat` | Runs the build, then the Rust core, .NET, UI and Messages page tests. |
+| `.\start.bat` | Runs the build, then launches DeskSignal in the system tray. |
+
+Setup checks for Git, Visual C++ build tools and the Windows SDK, stable MSVC Rust via rustup, .NET 10 SDK, WebView2 Runtime, Node 24 with npm and Chrome. Other installed SDKs can stay. If Node 24 is unavailable, the scripts use a private copy under `%LOCALAPPDATA%\DeskSignal\tools`. Set `CHROME_PATH` to use a custom Chrome executable. Finish setup before building and quit the tray app before rebuilding so Windows can replace the binaries.
+
+### Manual build
+
 ```bash
 cargo test -p desksignal-core
 npm install
