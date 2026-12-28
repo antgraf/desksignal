@@ -43,7 +43,9 @@ The core is the `desksignal-core` crate. It owns SQLite, settings, and the ports
 
 ### Try the workspace preview
 
-Choose **Preview workspace** at the top of the main window. Explore Today,
+After starting DeskSignal, click the tray icon to open **Today** with sample data.
+Choose **Live controls** to use real accounts and **Preview workspace** to return.
+Hiding and reopening the window preserves the current view. Explore Today,
 search sample messages and events with Ctrl+K, or open the text from Maya and
 try **Suggest 15:30**. Use **Menu** and **Details** on smaller windows. Esc closes
 the top layer. Exiting clears preview drafts and read state. Copying is simulated,

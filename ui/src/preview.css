@@ -133,7 +133,7 @@
     grid-template-areas: "head" "center" "foot";
     grid-template-rows: 48px minmax(0, 1fr) 28px;
   }
-  .preview > nav, .pv-brand, .preview > header button span, .pv-search svg { display: none; }
+  .preview > nav, .pv-brand, .pv-search svg { display: none; }
   .pv-menu { display: block; }
   .preview > header, .preview > footer { gap: 5px; padding: 0 8px; }
   .preview > header button, .pv-search { padding: 4px 6px; margin: 0; }

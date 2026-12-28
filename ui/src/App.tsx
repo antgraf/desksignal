@@ -90,7 +90,7 @@ const STATE_TEXT: Record<string, string> = {
 };
 
 export function App() {
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(true);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const preferences = usePreferences();
   const draft = preferences.values;
