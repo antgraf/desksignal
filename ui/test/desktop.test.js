@@ -22,6 +22,7 @@ async function desktop(t, options = {}) {
   });
   await page.addInitScript((options) => {
     window.sends = [];
+    window.exports = [];
     window.creates = [];
     window.retries = [];
     window.helperState = "ready";
@@ -29,6 +30,9 @@ async function desktop(t, options = {}) {
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
         switch (command) {
+          case "export_settings": window.exports.push(args.includeSecrets); return;
+          case "import_settings": return options.importReport ?? null;
+          case "reset_settings": return { settings: { notificationsEnabled: true }, warnings: [] };
           case "get_snapshot":
             return { helper: { state: window.helperState }, settings: {}, events: [],
               smsStorageWarning: options.warning };
@@ -212,4 +216,34 @@ test("failed calendar reconnection asks for verification without assuming which 
   await page.getByText(/Verify the active Google account/).waitFor();
   await page.getByText(/No fresh refresh token/).waitFor();
   assert.equal(await page.evaluate(() => window.creates.length), 0);
+});
+
+test("export requires an explicit key choice and cancellation does nothing", async t => {
+  const { page, click } = await desktop(t);
+  for (const choice of ["Cancel", "Export without secrets", "Export with secrets"]) {
+    await click("Export settings");
+    await page.getByRole("dialog").getByText(/plain text/).waitFor();
+    await click(choice);
+  }
+  assert.deepEqual(await page.evaluate(() => window.exports), [false, true]);
+});
+
+test("import updates the draft and shows only reported warnings, reset requires confirmation", async t => {
+  for (const warnings of [[], ["Missing chatModel. Used the default."]]) {
+    const { page, click } = await desktop(t, {
+      importReport: { settings: { notificationsEnabled: false }, warnings },
+    });
+    await click("Import settings");
+    await click("Choose file to import");
+    const notifications = page.getByLabel("Notifications", { exact: true });
+    assert.equal(await notifications.isChecked(), false);
+    assert.equal(await page.getByText("Import warnings").count(), warnings.length);
+    await click("Reset settings");
+    await click("Cancel");
+    assert.equal(await notifications.isChecked(), false);
+    await click("Reset settings");
+    await click("Restore defaults");
+    assert.equal(await notifications.isChecked(), true);
+    assert.equal(await page.getByText("Import warnings").count(), 0);
+  }
 });

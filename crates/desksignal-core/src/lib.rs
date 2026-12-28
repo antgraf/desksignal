@@ -10,6 +10,7 @@ mod mail;
 mod paths;
 mod ports;
 mod settings;
+pub mod transfer;
 mod sms;
 
 pub use calendar::{

@@ -64,12 +64,14 @@ pub fn assistant_save_key(
     state: State<AppState>,
     key: String,
 ) -> Result<AssistantSnapshot, String> {
+    let _guard = crate::settings::lock_configuration(&state)?;
     save_chat_key(state.secrets.as_ref(), &key).map_err(|err| err.to_string())?;
     snapshot(&state)
 }
 
 #[tauri::command]
 pub fn assistant_clear_key(state: State<AppState>) -> Result<AssistantSnapshot, String> {
+    let _guard = crate::settings::lock_configuration(&state)?;
     clear_chat_key(state.secrets.as_ref()).map_err(|err| err.to_string())?;
     snapshot(&state)
 }
@@ -84,6 +86,7 @@ pub fn assistant_clear(state: State<AppState>) -> Result<AssistantSnapshot, Stri
 pub async fn assistant_ask(app: AppHandle, text: String) -> Result<AssistantSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
+        let _guard = crate::settings::lock_configuration(&state)?;
         let settings = settings_of(&state)?;
         state.assistant.configure(state.secrets.clone(), &settings);
         let mail = {

@@ -2,6 +2,7 @@ mod chat;
 mod filter;
 mod mail;
 mod platform;
+mod settings;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use desksignal_core::{
     app_data_dir, create_with_reminder, database_path, fire_due_reminders, list_reminders,
-    list_sms_events, load_oauth_client, load_settings, resolve_helper_path, save_settings,
+    list_sms_events, load_oauth_client, load_settings, resolve_helper_path,
     schedule_event_reminder, utc_now_rfc3339, AssistantRuntime, Autostart, CalendarCreation,
     CalendarEvent, CalendarProvider, CalendarReminder, Conversation, FilterEngine, GoogleCalendar,
     GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, MailRuntime, NewCalendarEvent,
@@ -27,6 +28,8 @@ use platform::{
 };
 
 pub(crate) struct AppState {
+    // A chat turn reads the vault on each tool round. Keep its endpoint and key together.
+    configuration: Mutex<()>,
     pub(crate) db: Mutex<Connection>,
     pub(crate) settings: Arc<Mutex<Settings>>,
     helper: HelperSupervisor,
@@ -179,27 +182,6 @@ fn send_reply(
         .helper
         .send(&account_path, &conversation_id, &text)
         .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-fn save_app_settings(state: State<AppState>, settings: Settings) -> Result<Settings, String> {
-    let saved = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|_| "The database is unavailable.".to_string())?;
-        save_settings(&db, &settings).map_err(|err| err.to_string())?
-    };
-    state
-        .autostart
-        .set_enabled(saved.launch_at_login)
-        .map_err(|err| err.to_string())?;
-    *state
-        .settings
-        .lock()
-        .map_err(|_| "Settings are unavailable.".to_string())? = saved.clone();
-    state.assistant.configure(state.secrets.clone(), &saved);
-    Ok(saved)
 }
 
 #[tauri::command]
@@ -473,6 +455,7 @@ pub fn run() {
             let filter = FilterEngine::production(secrets.clone());
             let assistant = AssistantRuntime::production(secrets.clone(), &settings);
             let state = AppState {
+                configuration: Mutex::new(()),
                 db: Mutex::new(db),
                 settings: settings_handle,
                 helper,
@@ -527,7 +510,10 @@ pub fn run() {
             list_conversations,
             list_messages,
             send_reply,
-            save_app_settings,
+            settings::save_app_settings,
+            settings::import_settings,
+            settings::export_settings,
+            settings::reset_settings,
             test_notification,
             open_google_setup_link,
             calendar_status,
