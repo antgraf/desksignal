@@ -91,6 +91,7 @@ impl Change {
             && change.settings.helper_path != current.helper_path
         {
             change.settings.helper_path = current.helper_path.clone();
+            valid -= 1;
             warnings.push("Skipped a different helper executable. Set its path manually.".into());
         }
 
@@ -113,20 +114,21 @@ impl Change {
                 warnings.push("Skipped malformed secrets section.".into());
             }
         }
-        if valid == 0 && change.keys.is_empty() {
-            return Err(Error::msg(
-                "No compatible settings or keys found. Nothing changed.",
-            ));
-        }
         if !change.settings.chat_base_url.is_empty()
             && change.settings.chat_base_url != current.chat_base_url
             && !change.keys.iter().any(|(name, _)| *name == CHAT_SECRET)
             && store.get(CHAT_SECRET)?.is_some()
         {
             change.settings.chat_base_url = current.chat_base_url.clone();
+            valid -= 1;
             warnings.push(
                 "Kept the current chat URL to protect your saved key. Change it manually.".into(),
             );
+        }
+        if valid == 0 && change.keys.is_empty() {
+            return Err(Error::msg(
+                "No compatible settings or keys found. Nothing changed.",
+            ));
         }
         Ok(change)
     }
@@ -253,7 +255,13 @@ mod tests {
         assert!(report.contains("Missing chatModel"));
         assert!(report.contains("Invalid chatProvider"));
         assert!(change.keys.is_empty());
-        for bad in ["{", "{}", r#"{"settings":{"unknown":1}}"#] {
+        for bad in [
+            "{",
+            "{}",
+            r#"{"settings":{"unknown":1}}"#,
+            r#"{"settings":{"helperPath":"other.exe"}}"#,
+            r#"{"settings":{"chatBaseUrl":"https://other.test"}}"#,
+        ] {
             assert!(Change::import(bad.as_bytes(), &Settings::default(), &store).is_err());
         }
         for url in [

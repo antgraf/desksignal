@@ -122,6 +122,7 @@ pub fn assistant_confirm_event(
     state: State<AppState>,
     id: String,
 ) -> Result<AssistantSnapshot, String> {
+    let _guard = crate::settings::lock_configuration(&state)?;
     state
         .assistant
         .confirm_event(&id, &state.db, state.calendar.as_ref())
@@ -136,6 +137,7 @@ pub async fn assistant_confirm_sms(
 ) -> Result<AssistantSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
+        let _guard = crate::settings::lock_configuration(&state)?;
         let (account_path, conversation_id, text) = state
             .assistant
             .pending_sms(&id)
