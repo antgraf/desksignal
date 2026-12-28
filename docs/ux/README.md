@@ -4,6 +4,8 @@
 
 A user opens DeskSignal between meetings. They want to know what needs a response, copy a login code and check whether a proposed call fits. They should be able to do all three without visiting settings, opening a separate calendar or asking an assistant.
 
+The first shell supports [Light, Dark and System](#themes) across both DeskSignal windows.
+
 ## Start with the day
 
 ![Today with five priority items, thirteen total unread, a Copy code action and the next meeting at 09:30](today.png)
@@ -93,19 +95,44 @@ The [current window configuration](../../src-tauri/tauri.conf.json) opens at 760
 Keep the header and status strip fixed. Scroll the conversation between recipient and composer. At short heights allow the composer to grow to one third of the workspace before scrolling internally. Collapse secondary header text first. Long addresses wrap on review screens. Preserve selection, draft and scroll anchor when resizing.
 
 - Use Segoe UI, 14/20 px body, 13/18 metadata, 17/24 section titles and 26/34 page titles. Use tabular times, local date conventions and a full date with zone on demand.
-- Use white for work, #F5F7FB for navigation, #FBFCFE for context, #1B2641 for ink, #4148BD for primary actions and #E2E6FF for selection. Reserve #FFF1DC with #804009 text for conflicts. Pair status colors with words or symbols. Honor Windows contrast themes with system colors.
 - Use a 4 px grid, 32 px tree rows, 40 px initials, 86 px list rows and 8 px control corners. Prefer fine dividers between messages. Use a filled background for the next event, conflict and selected destination. Keep secondary actions outlined.
 - Give every icon a name and tooltip. Use visible focus rings, 32 px minimum targets, 4.5:1 body contrast and 3:1 control contrast. Announce unread status and counts, new results and action outcomes. Honor reduced motion.
 - F6 cycles regions. Arrow keys navigate the tree, Right expands, Left collapses or goes to parent, Enter opens. In lists use Up/Down to focus and Tab to reach row actions. Escape dismisses the top layer and restores focus. Alt+Left returns. Enter adds a newline in a text draft. Ctrl+Enter sends only from the active, verified manual composer.
 
+### Themes
+
+![Today in Dark with the same five items, selected folder and agenda as the Light example](today-dark.png)
+
+Offer one **Theme** choice in **Settings → General**. Default to **System** and show the current result, for example “System (Dark)”. Follow the Windows app color preference at launch and whenever it changes, including while hidden in the tray. **Light** and **Dark** stay fixed until the user changes the setting. Switching back to System picks up the current Windows preference immediately.
+
+Preview changes in Settings. On **Save settings**, apply the choice to the main and assistant windows together without reloading. Discard restores the saved choice. Define the choice (`system`, `light` or `dark`) in the [shared settings schema](../../crates/desksignal-core/settings.schema.json) and persist it with the other general preferences. Reset returns to System. Resolve the theme before showing either window to avoid a flash of the wrong background.
+
+Define shared color tokens by role from the first component. Keep layout, typography and action placement identical. Use the same tokens for compact sheets, dialogs, menus, tooltips and the assistant. Match native form controls and scrollbars to the resolved theme.
+
+| Role | Light | Dark |
+| --- | --- | --- |
+| Workspace | #FFFFFF | #171B26 |
+| Navigation | #F5F7FB | #111521 |
+| Context | #FBFCFE | #1C2230 |
+| Main text | #1B2641 | #EDF0FA |
+| Secondary text | #535F78 | #B2BED4 |
+| Primary action fill, links and focus ring | #4148BD | #AEB7FF |
+| Text on primary action | #FFFFFF | #11152E |
+| Selected background / text | #E2E6FF / #383EB5 | #303962 / #E1E5FF |
+| Conflict background / text | #FFF1DC / #804009 | #513623 / #FFD5A9 |
+
+Define hover, pressed, disabled, unread, error and success states in both palettes. Pair status colors with words or symbols. Windows contrast themes take precedence over all three choices. Use system colors while active and restore the saved preference when contrast mode ends.
+
 ## Implementation handoff
 
-1. **Shell with fixtures.** Build navigation, list/reader switch, context pane and compact sheets around one selection model. Store scope, filters, ordered item IDs, active ID and return focus together. Derive context from the active item and account. Exercise the illustrated five-row scenario locally. Label mock content **Preview** and keep external actions inert.
+1. **Shell with fixtures.** Start with the shared theme setting and both palettes. Build navigation, list/reader switch, context pane and compact sheets around one selection model. Store scope, filters, ordered item IDs, active ID and return focus together. Derive context from the active item and account. Exercise the illustrated five-row scenario locally in Light and Dark. Label mock content **Preview** and keep external actions inert.
 2. **Connect existing surfaces.** Adapt [texts](../../ui/src/App.tsx), [Gmail](../../ui/src/MailView.tsx), [Calendar](../../ui/src/CalendarView.tsx), [filtering](../../ui/src/FilterView.tsx) and [assistant](../../ui/src/AssistantView.tsx). Keep real provider capabilities explicit. Start with source lists, available snippets, Gmail code copying and rules, SMS replies, event creation and the existing assistant window. Preserve the [regression checks](../review/README.md#regression-checks-for-the-p1-fixes).
 3. **Add shared behavior.** Define stable identities, local read overrides, category persistence, search coverage and reminder acknowledgement before enabling live cross-source counts. Add request detection, time disambiguation and availability checks before enabling suggestions. Voicemail, invitations, shared assistant history and proposal synchronization need separate provider or storage work. Hide unsupported actions outside preview mode.
 
 ### Acceptance scenarios for the future UI
 
+- With both windows open, change Windows appearance in System mode, then repeat with each manual choice. Only System should follow Windows. Verify preview, discard, save and reset. Preserve drafts, focus and scroll position during live theme changes. Check the saved theme on tray restore and relaunch.
+- Check text, focus rings, selection, unread markers and conflicts in both palettes and Windows contrast mode. Verify switching contrast mode off returns to the chosen theme.
 - From the pictured Today list, copy the bank code in one click. Verify the count stays five, no digits appear and the list keeps focus.
 - Open Maya, inspect the conflict and insert the suggestion. Verify no send or calendar write, four remaining Today items and twelve unread. Open Leo and verify an empty composer. Return to Maya and verify her draft survived.
 - Disconnect Calendar and repeat. Verify no free slot is asserted. Switch accounts during a pending read and check every pane for stale content.
