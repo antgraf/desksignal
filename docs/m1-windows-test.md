@@ -12,7 +12,7 @@ This build is the tray skeleton. It starts `desksignal-messages.exe` and shows t
 ## Run it
 
 1. Unzip the folder and start `DeskSignal.exe`.
-2. Look for the DeskSignal icon in the tray. Left-click it, or use **Open DeskSignal**.
+2. Look for the DeskSignal icon in the tray. Left-click it, or use **Open DeskSignal**. On the **Today** preview, choose **Live controls**.
 3. The window should show the Messages helper state and a helper version.
 4. **Refresh status** asks the helper again over stdin/stdout.
 5. Closing the window hides it. **Quit** on the tray menu exits DeskSignal and stops the helper.

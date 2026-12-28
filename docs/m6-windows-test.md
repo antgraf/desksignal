@@ -13,7 +13,7 @@ This build adds a quick assistant window. Gmail, Google Calendar, SMS, rules, an
 
 ## Save chat settings
 
-1. Start `DeskSignal.exe` and open it from the tray.
+1. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
 2. Choose **Open assistant**, or use **Open assistant** on the tray menu.
 3. Leave **OpenAI-compatible cloud** selected. Enter the base URL and model id. Choose **Save chat settings**.
 4. Paste the chat API key and choose **Save chat key**.

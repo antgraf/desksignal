@@ -17,7 +17,7 @@ This build creates Google Calendar events and local reminders. SMS from the prev
 
 ## Connect
 
-1. Start `DeskSignal.exe` and open it from the tray.
+1. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
 2. In **Google Calendar**, paste the client ID and client secret, then choose **Save Google client**.
 3. Choose **Connect Google Calendar**. Finish sign-in in the browser and allow calendar access.
 4. **Pass:** the Calendar section says **Connected**. Tokens stay in the Windows secret store, not in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.

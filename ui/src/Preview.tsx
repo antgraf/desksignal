@@ -192,7 +192,7 @@ export function Preview({ exit }: { exit: (settings: boolean) => void }) {
         <button className="pv-ask" onClick={() => navigate("assistant")}>Ask assistant</button>
         <button className="pv-details" onClick={() => show("details")}>Details</button>
         <button title="Exit preview and open Settings" aria-label="Settings" onClick={() => exit(true)}>⚙</button>
-        <button onClick={() => exit(false)}>Exit<span> preview</span></button>
+        <button title="Exit preview to use connected accounts" onClick={() => exit(false)}>Live controls</button>
       </header>
       {layer && <div className="pv-shade" onClick={dismiss} />}
       <nav data-region aria-label="Folders" data-open={layer === "menu" || undefined} inert={layer === "details"}>

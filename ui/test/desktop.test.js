@@ -86,6 +86,7 @@ async function desktop(t, options = {}) {
   }, { schema, ...options });
   await page.goto("https://desktop.invalid/" + (options.assistant ? "?view=assistant" : ""));
   const click = name => page.getByRole("button", { name, exact: true }).click();
+  if (!options.assistant && !options.workspace) await click("Live controls");
   const reply = page.getByLabel("Reply", { exact: true });
   return { page, click, reply, sends: () => page.evaluate(() => window.sends) };
 }
@@ -308,10 +309,11 @@ test("theme follows the OS until overridden and supports discard, save and reset
 });
 
 test("preview preserves reading order, counts and per-recipient drafts without sending", async t => {
-  const { page, click, sends } = await desktop(t);
+  const { page, click, sends } = await desktop(t, { workspace: true });
   await page.setViewportSize({ width: 1280, height: 860 });
-  await click("Preview workspace");
   const preview = page.getByRole("dialog");
+  await preview.getByRole("heading", { name: "Today", exact: true }).waitFor();
+  await preview.getByRole("heading", { name: "Up next" }).waitFor();
   const rows = preview.locator("[data-item-id]");
   await page.keyboard.press("F6");
   assert.ok(await preview.locator("nav").evaluate(el => el.contains(document.activeElement)));

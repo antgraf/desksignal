@@ -82,7 +82,7 @@ Closing hides the window. Provide **Open Today**, **Assistant**, **Connections**
 
 ## Layout and visual system
 
-The [current window configuration](../../src-tauri/tauri.conf.json) opens at 760 × 860 with a 480 × 560 minimum. Propose 1280 × 860 for a new installation, clamped to the work area. Respect saved sizes. Use available CSS width after scaling.
+The [main window](../../src-tauri/tauri.conf.json) starts at 1280 × 860, clamped to the work area, with a 480 × 560 minimum. The first tray click opens the Today preview. **Live controls** returns to the connected features. Use available CSS width after scaling.
 
 | Width | Layout |
 | --- | --- |
