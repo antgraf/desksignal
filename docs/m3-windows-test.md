@@ -15,7 +15,7 @@ This build connects Gmail, applies one-click rules, and copies a one-time code. 
 1. In Google Cloud, create a project. Enable the Gmail API if the console asks.
 2. Configure the OAuth consent screen as External / Testing. Add your Gmail address as a test user. Add the scope `https://mail.google.com/`.
 3. Create an OAuth client of type **Desktop app**. Copy the client ID and client secret.
-4. Start `DeskSignal.exe` and open it from the tray.
+4. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
 5. Enter the Gmail address, client ID, and client secret. Choose **Connect with Google**.
 6. Approve access in the browser. The local page directs you back to DeskSignal to verify sign-in.
 7. **Pass:** DeskSignal shows **Connected as** that address. Tokens are in the Windows Credential Manager under `DeskSignal`, not in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.

@@ -12,7 +12,7 @@ This build classifies Gmail and SMS that miss a one-click rule. Gmail, Google Ca
 
 ## Save the Gateway key
 
-1. Start `DeskSignal.exe` and open it from the tray.
+1. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
 2. In **Jev filtering**, paste an AI Gateway key and choose **Save Gateway key**.
 3. **Pass:** the section says the key is saved. Windows Credential Manager holds `gateway.api_key` under `DeskSignal`. The key is not in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.
 4. **Remove Gateway key** clears it from Credential Manager.

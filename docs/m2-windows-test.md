@@ -12,7 +12,7 @@ This build signs in to Google Messages, stores incoming texts, lists and reads c
 
 ## Sign in
 
-1. Start `DeskSignal.exe` and open it from the tray.
+1. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
 2. Choose **Open Google Messages**. Sign in with the phone's Google account and confirm on the phone.
 3. **Pass:** the state becomes `ready`. The tray tooltip says SMS ready.
 4. If a previous session is still signed in, `ready` can appear without a new sign-in.
