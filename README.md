@@ -51,7 +51,11 @@ On x64 Windows 10 or 11, open a 64-bit terminal at the repo root. Setup needs in
 | `.\test.bat` | Runs the build, then the Rust core, .NET, UI and Messages page tests. |
 | `.\run.bat` | Runs the build, then launches DeskSignal in the system tray. In Command Prompt, you can also type `run`. |
 
-Setup checks for Git, Visual C++ build tools and the Windows SDK, stable MSVC Rust via rustup, .NET 10 SDK, WebView2 Runtime, Node 24 with npm and Chrome. Other installed SDKs can stay. If Node 24 is unavailable, the scripts use a private copy under `%LOCALAPPDATA%\DeskSignal\tools`. Set `CHROME_PATH` to use a custom Chrome executable. Finish setup before building and quit the tray app before rebuilding so Windows can replace the binaries.
+Setup checks for Git, Visual C++ build tools and the Windows SDK, stable MSVC Rust via rustup, .NET 10 SDK, WebView2 Runtime, Node 24 with npm and Chrome. Other installed SDKs can stay. If Node 24 is unavailable, the scripts use a private copy under `%LOCALAPPDATA%\DeskSignal\tools`. Set `CHROME_PATH` to use a custom Chrome executable. Finish setup before building.
+
+`build.bat`, `test.bat` and `run.bat` stop this checkout's release app and Messages helper in the current Windows session before building. Save drafts first. The build terminates the tray process because closing its window only hides it. Only `run.bat` relaunches it after a successful build.
+
+On repeat builds, Cargo checks Rust dependencies and the scripts reuse unchanged UI and Messages outputs. This avoids rewriting the UI files embedded in the app. To force a fresh UI or helper build, remove `target\UI.inputs` or `target\Messages.inputs`, respectively.
 
 ### Manual build
 
