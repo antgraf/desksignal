@@ -124,7 +124,7 @@ fn sync_mail(state: &AppState) -> Result<(), String> {
             let enabled = state
                 .settings
                 .lock()
-                .map(|settings| settings.notifications_enabled)
+                .map(|m| m.current.notifications_enabled)
                 .unwrap_or(false);
             if enabled {
                 let prompt = if message.otp.is_some() {

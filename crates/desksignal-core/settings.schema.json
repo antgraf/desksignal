@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "id": "general",
+      "label": "General",
+      "settings": [
+        { "id": "launchAtLogin", "type": "bool", "label": "Launch at login", "default": false },
+        { "id": "notificationsEnabled", "type": "bool", "label": "Notifications", "default": true },
+        {
+          "id": "helperPath", "type": "text", "label": "Helper path", "default": "",
+          "placeholder": "Leave empty to use desksignal-messages.exe beside the app"
+        }
+      ]
+    },
+    {
+      "id": "filter",
+      "label": "Jev filtering",
+      "settings": [
+        {
+          "id": "classifierBackend", "type": "choice", "label": "Classifier", "default": "cloud",
+          "options": [
+            { "value": "cloud", "label": "Cloud Jev (default)" },
+            { "value": "local", "label": "Local classifier (not installed yet)" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant",
+      "label": "Assistant",
+      "settings": [
+        {
+          "id": "chatProvider", "type": "choice", "label": "Chat provider", "default": "cloud",
+          "options": [
+            { "value": "cloud", "label": "OpenAI-compatible cloud" },
+            { "value": "ollama", "label": "Ollama (local)" }
+          ]
+        },
+        {
+          "id": "chatBaseUrl", "type": "text", "label": "Base URL", "default": "",
+          "placeholder": "https://api.openai.com/v1 or another compatible URL"
+        },
+        {
+          "id": "chatModel", "type": "text", "label": "Model id", "default": "",
+          "placeholder": "Model id from your provider"
+        }
+      ]
+    }
+  ]
+}

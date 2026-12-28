@@ -17,7 +17,7 @@ This build classifies Gmail and SMS that miss a one-click rule. Gmail, Google Ca
 3. **Pass:** the section says the key is saved. Windows Credential Manager holds `gateway.api_key` under `DeskSignal`. The key is not in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.
 4. **Remove Gateway key** clears it from Credential Manager.
 
-Leave **Cloud Jev** selected. **Local classifier** is a stub: choosing it keeps rules-only behavior and queues misses.
+In **Settings**, leave **Cloud Jev** selected. Choose **Save settings** after changing the classifier. **Local classifier** is a stub that keeps rules-only behavior and queues misses.
 
 ## Mail
 

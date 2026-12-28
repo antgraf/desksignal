@@ -4,15 +4,7 @@ import { CalendarView } from "./CalendarView";
 import { FilterView } from "./FilterView";
 import { MailView } from "./MailView";
 
-type Settings = {
-  launchAtLogin: boolean;
-  notificationsEnabled: boolean;
-  helperPath: string;
-  classifierBackend: string;
-  chatProvider: string;
-  chatBaseUrl: string;
-  chatModel: string;
-};
+import { Preferences, usePreferences, type Schema, type Settings } from "./Preferences";
 
 type HelperSnapshot = {
   running: boolean;
@@ -69,6 +61,8 @@ type SendResult = {
 };
 
 type Snapshot = {
+  schema: Schema;
+  settingsWarnings: string[];
   settings: Settings;
   helper: HelperSnapshot;
   launchAtLogin: boolean;
@@ -95,7 +89,8 @@ const STATE_TEXT: Record<string, string> = {
 
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [draft, setDraft] = useState<Settings | null>(null);
+  const preferences = usePreferences();
+  const draft = preferences.values;
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -118,7 +113,7 @@ export function App() {
         operation === "Import" ? "import_settings" : "reset_settings",
       );
       if (!report) return;
-      setDraft(report.settings);
+      preferences.replace(report.settings);
       setWarnings(report.warnings);
       await load();
     });
@@ -147,7 +142,7 @@ export function App() {
       const next = await invoke<Snapshot>("get_snapshot");
       if (next.helper.state !== "ready") clearSession();
       setSnapshot(next);
-      setDraft((current) => current ?? next.settings);
+      preferences.setBase(current => current ?? next.settings);
       try {
         setSmsRules(await invoke("sms_list_rules"));
       } catch {
@@ -253,17 +248,7 @@ export function App() {
   async function save() {
     if (!draft) return;
     await run(async () => {
-      const latest = await invoke<Snapshot>("get_snapshot");
-      const settings = await invoke<Settings>("save_app_settings", {
-        settings: {
-          ...latest.settings,
-          launchAtLogin: draft.launchAtLogin,
-          notificationsEnabled: draft.notificationsEnabled,
-          helperPath: draft.helperPath,
-          classifierBackend: draft.classifierBackend,
-        },
-      });
-      setDraft(settings);
+      await preferences.save();
       setSaved(true);
       window.setTimeout(() => setSaved(false), 1500);
       await load();
@@ -466,7 +451,7 @@ export function App() {
         )}
       </section>
 
-      <FilterView settings={draft} onSettings={setDraft} />
+      <FilterView />
       <MailView />
       <CalendarView />
       <section className="card">
@@ -489,40 +474,10 @@ export function App() {
 
       <section className="card">
         <h2>Settings</h2>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={draft?.launchAtLogin ?? false}
-            onChange={(event) =>
-              setDraft((current) => (current ? { ...current, launchAtLogin: event.target.checked } : current))
-            }
-          />
-          Launch at login
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={draft?.notificationsEnabled ?? true}
-            onChange={(event) =>
-              setDraft((current) =>
-                current ? { ...current, notificationsEnabled: event.target.checked } : current,
-              )
-            }
-          />
-          Notifications
-        </label>
-        <label>
-          Helper path
-          <input
-            type="text"
-            value={draft?.helperPath ?? ""}
-            placeholder="Leave empty to use desksignal-messages.exe beside the app"
-            onChange={(event) =>
-              setDraft((current) => (current ? { ...current, helperPath: event.target.value } : current))
-            }
-          />
-        </label>
-        <p className="muted">Saved in {snapshot?.dataDir || "the DeskSignal data folder"}.</p>
+        {snapshot?.settingsWarnings?.map(message => <p className="error" role="alert" key={message}>{message}</p>)}
+        {snapshot && draft && <Preferences schema={snapshot.schema} values={draft} disabled={busy}
+          onChange={(id, value) => preferences.edit({ [id]: value })} />}
+        <p className="muted">Saved in {snapshot?.dataDir || "the DeskSignal data folder"}\settings.json.</p>
         <div className="row">
           <button type="button" disabled={busy} onClick={() => void save()}>
             Save settings

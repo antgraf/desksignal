@@ -40,14 +40,43 @@ See:
 
 The core is the `desksignal-core` crate. It owns SQLite, settings, and the ports for tray, autostart, notifications, and secrets. `src-tauri` is the Windows tray shell.
 
+### Preferences on Windows
+
+**Save settings** applies general and classifier preferences. **Save chat settings**
+in the assistant applies chat preferences. Each window submits only edited fields.
+The Rust settings manager validates and merges them, stages a file in the same
+directory, then replaces `%LOCALAPPDATA%\DeskSignal\settings.json` after the
+Windows changes succeed. Edit the file manually only while DeskSignal is closed.
+The manager coordinates windows within one process.
+
+On first launch without the file, DeskSignal moves the seven legacy preferences
+from SQLite and removes those rows only after writing JSON. Runtime data remains
+in SQLite. The file contains a version and a `preferences` object with overrides only.
+A previous export found at this path is preserved as `settings-backup-*.json`
+for explicit import. Its contents are never applied automatically.
+Missing values follow the bundled defaults. Invalid fields fall back individually.
+Malformed JSON produces a warning and stays untouched until you save or replace
+preferences. Recovery keeps Windows startup unchanged and uses local filtering.
+An invalid classifier in the local file also falls back to local filtering.
+Ordinary saves preserve unknown preference fields for newer versions.
+Import and reset replace them.
+
+To add a preference, edit [settings.schema.json](crates/desksignal-core/settings.schema.json)
+and rebuild. Use a unique lower camel case `id`, a `label`, a `default` and a
+`type` of `bool`, `text` or `choice`. Choices require `options` with unique
+`value` strings and display labels. The `assistant` group appears in the assistant
+window. All other groups appear under Settings in file order. The build generates
+Rust fields and defaults, and React renders the bundled definitions. Add behavior
+where the setting is consumed. Keep credentials in dedicated vault controls.
+
 ### Settings backups on Windows
 
 **Export settings** saves the last saved preferences to a JSON file you choose.
 Choose **Export without secrets** for a preferences-only copy. **Export with secrets**
 includes saved chat and AI Gateway API keys **in plain text**. Protect the file
 and delete it when finished. Keep credentials out of the chat base URL and other
-preference fields. DeskSignal stores preferences in SQLite and keys in Windows
-Credential Manager. Google account credentials, tokens, Messages sessions, rules
+preference fields. DeskSignal exports all known preferences, including defaults.
+It stores keys in Windows Credential Manager. Google account credentials, tokens, Messages sessions, rules
 and history are outside the backup.
 
 In **Danger area**, **Import settings** replaces preferences from a trusted file

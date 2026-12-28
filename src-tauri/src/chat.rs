@@ -10,7 +10,7 @@ fn settings_of(state: &AppState) -> Result<Settings, String> {
     state
         .settings
         .lock()
-        .map(|settings| settings.clone())
+        .map(|m| m.current.clone())
         .map_err(|_| "Settings are unavailable.".to_string())
 }
 

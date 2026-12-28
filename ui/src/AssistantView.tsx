@@ -2,15 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-type Settings = {
-  launchAtLogin: boolean;
-  notificationsEnabled: boolean;
-  helperPath: string;
-  classifierBackend: string;
-  chatProvider: string;
-  chatBaseUrl: string;
-  chatModel: string;
-};
+import { Preferences, usePreferences, type Schema, type Settings } from "./Preferences";
 
 type VisibleMessage = {
   role: string;
@@ -56,7 +48,9 @@ type AssistantSnapshot = {
 
 export function AssistantView({ compact = false }: { compact?: boolean }) {
   const [snapshot, setSnapshot] = useState<AssistantSnapshot | null>(null);
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const preferences = usePreferences();
+  const settings = preferences.values;
+  const [schema, setSchema] = useState<Schema>();
   const [draft, setDraft] = useState("");
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -67,8 +61,9 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
   async function load() {
     const next = await invoke<AssistantSnapshot>("assistant_snapshot");
     setSnapshot(next);
-    const app = await invoke<{ settings: Settings }>("get_snapshot");
-    setSettings(app.settings);
+    const app = await invoke<{ settings: Settings; schema: Schema }>("get_snapshot");
+    setSchema(app.schema);
+    preferences.replace(app.settings);
   }
 
   useEffect(() => {
@@ -96,16 +91,7 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
   async function saveChatSettings() {
     if (!settings) return;
     await run(async () => {
-      const latest = await invoke<{ settings: Settings }>("get_snapshot");
-      const next = await invoke<Settings>("save_app_settings", {
-        settings: {
-          ...latest.settings,
-          chatProvider: settings.chatProvider,
-          chatBaseUrl: settings.chatBaseUrl,
-          chatModel: settings.chatModel,
-        },
-      });
-      setSettings(next);
+      await preferences.save();
       setSaved(true);
       window.setTimeout(() => setSaved(false), 1500);
       await load();
@@ -156,18 +142,17 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
     });
   }
 
-  function setProvider(chatProvider: string) {
-    setSettings((current) => {
-      if (!current) return current;
-      const chatBaseUrl =
-        chatProvider === "ollama" &&
-        (!current.chatBaseUrl.trim() || current.chatBaseUrl.includes("api.openai.com"))
-          ? "http://127.0.0.1:11434/v1"
-          : chatProvider === "cloud" && current.chatBaseUrl.includes("127.0.0.1:11434")
-            ? ""
-            : current.chatBaseUrl;
-      return { ...current, chatProvider, chatBaseUrl };
-    });
+  function edit(id: string, value: string | boolean) {
+    const patch: Settings = { [id]: value };
+    if (id === "chatProvider" && settings) {
+      const url = String(settings.chatBaseUrl);
+      if (value === "ollama" && (!url.trim() || url.includes("api.openai.com"))) {
+        patch.chatBaseUrl = "http://127.0.0.1:11434/v1";
+      } else if (value === "cloud" && url.includes("127.0.0.1:11434")) {
+        patch.chatBaseUrl = "";
+      }
+    }
+    preferences.edit(patch);
   }
 
   const status = snapshot?.status;
@@ -182,50 +167,7 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
       {status?.detail ? <p className="muted">{status.detail}</p> : null}
       {error ? <p role="alert" className="error">{error}</p> : null}
 
-      <label className="check">
-        <input
-          type="radio"
-          name="chat-provider"
-          checked={(settings?.chatProvider ?? "cloud") === "cloud"}
-          disabled={busy}
-          onChange={() => setProvider("cloud")}
-        />
-        OpenAI-compatible cloud
-      </label>
-      <label className="check">
-        <input
-          type="radio"
-          name="chat-provider"
-          checked={settings?.chatProvider === "ollama"}
-          disabled={busy}
-          onChange={() => setProvider("ollama")}
-        />
-        Ollama (local)
-      </label>
-      <label>
-        Base URL
-        <input
-          type="text"
-          value={settings?.chatBaseUrl ?? ""}
-          placeholder="https://api.openai.com/v1 or another compatible URL"
-          disabled={busy}
-          onChange={(event) =>
-            setSettings((current) => (current ? { ...current, chatBaseUrl: event.target.value } : current))
-          }
-        />
-      </label>
-      <label>
-        Model id
-        <input
-          type="text"
-          value={settings?.chatModel ?? ""}
-          placeholder="Model id from your provider"
-          disabled={busy}
-          onChange={(event) =>
-            setSettings((current) => (current ? { ...current, chatModel: event.target.value } : current))
-          }
-        />
-      </label>
+      {schema && settings && <Preferences schema={schema} assistant values={settings} disabled={busy} onChange={edit} />}
       <div className="row">
         <button type="button" disabled={busy || !settings} onClick={() => void saveChatSettings()}>
           Save chat settings

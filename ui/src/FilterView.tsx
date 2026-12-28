@@ -9,23 +9,7 @@ type FilterStatus = {
   detail: string | null;
 };
 
-type Settings = {
-  launchAtLogin: boolean;
-  notificationsEnabled: boolean;
-  helperPath: string;
-  classifierBackend: string;
-  chatProvider: string;
-  chatBaseUrl: string;
-  chatModel: string;
-};
-
-export function FilterView({
-  settings,
-  onSettings,
-}: {
-  settings: Settings | null;
-  onSettings: (settings: Settings) => void;
-}) {
+export function FilterView() {
   const [status, setStatus] = useState<FilterStatus | null>(null);
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -71,26 +55,6 @@ export function FilterView({
     }
   }
 
-  async function setBackend(classifierBackend: string) {
-    if (!settings) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const latest = await invoke<{ settings: Settings }>("get_snapshot");
-      const saved = await invoke<Settings>("save_app_settings", {
-        settings: { ...latest.settings, classifierBackend },
-      });
-      onSettings(saved);
-      await load();
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const backend = settings?.classifierBackend ?? status?.backend ?? "cloud";
-
   return (
     <section className="card">
       <h2>Jev filtering</h2>
@@ -123,28 +87,8 @@ export function FilterView({
           Remove Gateway key
         </button>
       </div>
-      <label className="check">
-        <input
-          type="radio"
-          name="classifier"
-          checked={backend === "cloud"}
-          disabled={busy}
-          onChange={() => void setBackend("cloud")}
-        />
-        Cloud Jev (default)
-      </label>
-      <label className="check">
-        <input
-          type="radio"
-          name="classifier"
-          checked={backend === "local"}
-          disabled={busy}
-          onChange={() => void setBackend("local")}
-        />
-        Local classifier (not installed yet)
-      </label>
       <p className="muted">
-        Get a key from Vercel AI Gateway. Jev is billed by TypeSafe through the Gateway. DeskSignal does not
+        Choose your classifier in Settings. Get a key from Vercel AI Gateway. Jev is billed by TypeSafe through the Gateway. DeskSignal does not
         log message bodies.
       </p>
     </section>

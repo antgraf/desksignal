@@ -1,8 +1,10 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 
+const schema = JSON.parse(readFileSync(new URL("../../crates/desksignal-core/settings.schema.json", import.meta.url), "utf8"));
 let browser;
 before(async () => {
   const executablePath = process.env.CHROME_PATH;
@@ -22,19 +24,25 @@ async function desktop(t, options = {}) {
   });
   await page.addInitScript((options) => {
     window.sends = [];
+    window.patches = [];
+    const settings = Object.fromEntries(options.schema.groups.flatMap(g => g.settings.map(f => [f.id, f.default])));
     window.exports = [];
     window.creates = [];
     window.retries = [];
     window.helperState = "ready";
     window.accountPath = "/web/u/0";
     window.__TAURI_INTERNALS__ = {
+      transformCallback() { return 1; },
       async invoke(command, args) {
         switch (command) {
           case "export_settings": window.exports.push(args.includeSecrets); return;
           case "import_settings": return options.importReport ?? null;
           case "reset_settings": return { settings: { notificationsEnabled: true }, warnings: [] };
+          case "plugin:event|listen": return 1;
+          case "assistant_snapshot": return { messages: [], pending: [], status: {} };
+          case "save_app_settings": window.patches.push(args.changes); return Object.assign(settings, args.changes);
           case "get_snapshot":
-            return { helper: { state: window.helperState }, settings: {}, events: [],
+            return { helper: { state: window.helperState }, settings, schema: options.schema, events: [],
               smsStorageWarning: options.warning };
           case "mail_snapshot": return {};
           case "sms_list_rules": return [];
@@ -74,8 +82,8 @@ async function desktop(t, options = {}) {
         }
       },
     };
-  }, options);
-  await page.goto("https://desktop.invalid/");
+  }, { schema, ...options });
+  await page.goto("https://desktop.invalid/" + (options.assistant ? "?view=assistant" : ""));
   const click = name => page.getByRole("button", { name, exact: true }).click();
   const reply = page.getByLabel("Reply", { exact: true });
   return { page, click, reply, sends: () => page.evaluate(() => window.sends) };
@@ -246,4 +254,35 @@ test("import updates the draft and shows only reported warnings, reset requires 
     assert.equal(await notifications.isChecked(), true);
     assert.equal(await page.getByText("Import warnings").count(), 0);
   }
+});
+
+test("schema fields render in order and only edited preferences are submitted on Save", async t => {
+  const custom = structuredClone(schema);
+  custom.groups.push({ id: "future", label: "Future", settings: [
+    { id: "sample", type: "text", label: "Sample field", default: "example" },
+  ] });
+  const { page, click } = await desktop(t, { schema: custom });
+  const sample = page.getByLabel("Sample field");
+  assert.equal(await sample.inputValue(), "example");
+  await sample.fill("updated");
+  await page.getByLabel("Local classifier", { exact: false }).check();
+  await page.getByLabel("Notifications", { exact: true }).uncheck();
+  await page.getByLabel("Launch at login").check();
+  await page.getByLabel("Launch at login").uncheck();
+  assert.deepEqual(await page.evaluate(() => window.patches), []);
+  await click("Save settings");
+  assert.deepEqual(await page.evaluate(() => window.patches), [
+    { sample: "updated", notificationsEnabled: false, classifierBackend: "local" },
+  ]);
+});
+
+test("assistant schema preserves the Ollama suggestion and submits a patch", async t => {
+  const { page, click } = await desktop(t, { assistant: true });
+  await page.getByLabel("Ollama (local)").check();
+  assert.equal(await page.getByLabel("Base URL").inputValue(), "http://127.0.0.1:11434/v1");
+  await page.getByLabel("Model id", { exact: true }).fill("model-a");
+  await click("Save chat settings");
+  assert.deepEqual(await page.evaluate(() => window.patches), [
+    { chatProvider: "ollama", chatBaseUrl: "http://127.0.0.1:11434/v1", chatModel: "model-a" },
+  ]);
 });

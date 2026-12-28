@@ -18,40 +18,47 @@ pub fn lock_configuration(state: &AppState) -> Result<std::sync::MutexGuard<'_, 
         .map_err(|_| "Chat or settings are busy. Try again shortly.".into())
 }
 
-fn apply(state: &AppState, file: Option<&[u8]>, preferences: Settings) -> Result<Report, String> {
+type Patch = serde_json::Map<String, serde_json::Value>;
+
+enum Action<'a> {
+    Save(Patch),
+    Import(&'a [u8]),
+    Reset,
+}
+
+fn apply(state: &AppState, action: Action<'_>) -> Result<Report, String> {
     let _guard = lock_configuration(state)?;
-    let mut db = state
-        .db
-        .lock()
-        .map_err(|_| "The database is unavailable.")?;
-    let mut current = state
+    let mut manager = state
         .settings
         .lock()
         .map_err(|_| "Settings are unavailable.")?;
     let store = state.secrets.as_ref();
-    let change = match file {
-        Some(bytes) => Change::import(bytes, &current, store).map_err(|e| e.to_string())?,
-        None => Change::preferences(preferences),
-    };
+    let previous_url = manager.current.chat_base_url.clone();
+    let importing = matches!(action, Action::Import(_));
+    let change = match action {
+        Action::Import(bytes) => Change::import(bytes, &manager.current, store),
+        Action::Save(changes) => Change::patch(&manager, changes),
+        Action::Reset => Ok(Change::preferences(Settings::default())),
+    }
+    .map_err(|e| e.to_string())?;
     let (settings, warnings) = change
-        .apply(&mut db, store, &state.autostart)
+        .apply(&mut manager, store, &state.autostart)
         .map_err(|e| e.to_string())?;
-    if file.is_some() && current.chat_base_url != settings.chat_base_url {
+    if importing && previous_url != settings.chat_base_url {
         state.assistant.clear();
     }
-    *current = settings.clone();
     state.assistant.configure(state.secrets.clone(), &settings);
     Ok(Report { settings, warnings })
 }
 
 #[tauri::command]
-pub fn save_app_settings(state: State<AppState>, settings: Settings) -> Result<Settings, String> {
-    Ok(apply(&state, None, settings)?.settings)
+pub fn save_app_settings(state: State<AppState>, changes: Patch) -> Result<Settings, String> {
+    Ok(apply(&state, Action::Save(changes))?.settings)
 }
 
 #[tauri::command]
 pub fn reset_settings(app: tauri::AppHandle, state: State<AppState>) -> Result<Report, String> {
-    let report = apply(&state, None, Settings::default())?;
+    let report = apply(&state, Action::Reset)?;
     let _ = app.emit_to("assistant", "settings-replaced", ());
     Ok(report)
 }
@@ -91,7 +98,17 @@ pub async fn export_settings(
         } else {
             None
         };
-        let data = transfer::export(&current, store).map_err(|e| e.to_string())?;
+        if !current.path().is_file()
+            || (file
+                .path()
+                .try_exists()
+                .map_err(|_| "Cannot inspect the backup destination.")?
+                && same_file::is_same_file(file.path(), current.path())
+                    .map_err(|_| "Cannot verify the backup destination.")?)
+        {
+            return Err("Choose a backup file separate from live settings.json.".into());
+        }
+        let data = transfer::export(&current.current, store).map_err(|e| e.to_string())?;
         drop(current);
         std::fs::write(file.path(), data)
             .map_err(|_| "Could not write the settings file.".to_string())
@@ -119,7 +136,7 @@ pub async fn import_settings(
         if bytes.len() as u64 > LIMIT {
             return Err("Settings files must be 1 MiB or smaller.".into());
         }
-        let report = apply(&state, Some(&bytes), Settings::default())?;
+        let report = apply(&state, Action::Import(&bytes))?;
         let _ = app.emit_to("assistant", "settings-replaced", ());
         Ok(Some(report))
     }
