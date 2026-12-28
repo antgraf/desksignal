@@ -129,7 +129,13 @@ switch ($Action) {
         if (!(Test-Path "$outputDir/desksignal.exe")) { throw "Missing $outputDir/desksignal.exe." }
 
         $helper = @(Get-BuildFiles sms-web-helper) + (dotnet.exe --version)
-        $outputs = @("$outputDir/desksignal-messages.exe", 'sms-web-helper/*/*/bin/Release')
+        # dotnet test --no-build relies on the generated Test SDK imports for discovery.
+        $outputs = @(
+            "$outputDir/desksignal-messages.exe"
+            'sms-web-helper/*/*/bin/Release'
+            'sms-web-helper/tests/Tests/obj/*.nuget.g.*'
+            'sms-web-helper/tests/Tests/obj/project.assets.json'
+        )
         Invoke-IncrementalBuild 'Messages' $helper $outputs {
             Invoke-Checked dotnet.exe build sms-web-helper/DeskSignal.Messages.slnx -c Release
             Invoke-Checked dotnet.exe publish sms-web-helper/src/Helper -c Release -r win-x64 --self-contained true `
