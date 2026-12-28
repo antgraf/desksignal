@@ -24,6 +24,7 @@ The day-long run, including PC sleep and the phone going offline, is postponed u
 
 See:
 
+- [Desktop UX vision](docs/ux/README.md) — proposed navigation, screen designs, interaction rules and implementation sequence
 - [Project review and follow-up work](docs/review/README.md) — prioritized findings, evidence, and acceptance tests
 - [`docs/concept-and-plan.md`](docs/concept-and-plan.md) — product concept and phased plan
 - [`docs/desktop-assistant.plan.md`](docs/desktop-assistant.plan.md) — implementation plan
