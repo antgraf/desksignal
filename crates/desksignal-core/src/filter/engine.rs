@@ -16,7 +16,7 @@ use super::store::{
 use crate::error::Result;
 use crate::mail::{decide, MailRule};
 use crate::ports::SecretStore;
-use crate::settings::load_settings;
+use crate::settings::{Settings, SettingsManager};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +37,7 @@ pub struct FilterStatus {
 }
 
 pub struct FilterEngine {
+    settings: Option<Arc<Mutex<SettingsManager>>>,
     secrets: Arc<dyn SecretStore>,
     evaluator: Arc<dyn Evaluator>,
 }
@@ -44,20 +45,41 @@ pub struct FilterEngine {
 impl FilterEngine {
     pub fn production(secrets: Arc<dyn SecretStore>) -> Self {
         Self {
+            settings: None,
             evaluator: Arc::new(GatewayEvaluator::new(secrets.clone())),
             secrets,
         }
     }
 
     pub fn with_evaluator(secrets: Arc<dyn SecretStore>, evaluator: Arc<dyn Evaluator>) -> Self {
-        Self { secrets, evaluator }
+        Self {
+            settings: None,
+            secrets,
+            evaluator,
+        }
     }
 
     /// Rules-only engine for hosts that have not wired a classifier yet.
     pub fn rules_only(secrets: Arc<dyn SecretStore>) -> Self {
         Self {
+            settings: None,
             evaluator: Arc::new(LocalClassifier),
             secrets,
+        }
+    }
+
+    pub fn with_settings(mut self, manager: Arc<Mutex<SettingsManager>>) -> Self {
+        self.settings = Some(manager);
+        self
+    }
+
+    fn backend(&self) -> String {
+        match &self.settings {
+            Some(manager) => manager
+                .lock()
+                .map(|m| m.current.classifier_backend.clone())
+                .unwrap_or_else(|_| "local".into()),
+            None => Settings::default().classifier_backend,
         }
     }
 
@@ -147,12 +169,7 @@ impl FilterEngine {
                 source: "cache".into(),
             });
         }
-        let backend = {
-            let conn = db.lock().expect("database lock");
-            load_settings(&conn)
-                .map(|settings| settings.classifier_backend)
-                .unwrap_or_else(|_| "cloud".into())
-        };
+        let backend = self.backend();
         let evaluator: Arc<dyn Evaluator> = if backend == "local" {
             Arc::new(LocalClassifier)
         } else {
@@ -195,12 +212,7 @@ impl FilterEngine {
                 "channel": item.channel,
                 "text": item.redacted_state,
             });
-            let backend = {
-                let conn = db.lock().expect("database lock");
-                load_settings(&conn)
-                    .map(|settings| settings.classifier_backend)
-                    .unwrap_or_else(|_| "cloud".into())
-            };
+            let backend = self.backend();
             let evaluator: Arc<dyn Evaluator> = if backend == "local" {
                 Arc::new(LocalClassifier)
             } else {
@@ -224,11 +236,14 @@ impl FilterEngine {
     }
 
     pub fn status(&self, db: &Connection) -> Result<FilterStatus> {
-        let settings = load_settings(db)?;
+        let backend = self.backend();
         let has_key = has_gateway_key(self.secrets.as_ref())?;
         let queued = queue_len(db)?;
-        let detail = if settings.classifier_backend == "local" {
-            Some("The local classifier is not installed. Rule-misses stay on rules and are queued.".into())
+        let detail = if backend == "local" {
+            Some(
+                "The local classifier is not installed. Rule-misses stay on rules and are queued."
+                    .into(),
+            )
         } else if !has_key {
             Some("Save an AI Gateway key to classify rule-misses with Jev.".into())
         } else if queued > 0 {
@@ -237,7 +252,7 @@ impl FilterEngine {
             None
         };
         Ok(FilterStatus {
-            backend: settings.classifier_backend,
+            backend,
             has_gateway_key: has_key,
             local_available: false,
             queued,
@@ -260,8 +275,14 @@ fn apply_queued_action(
     }
     let mut parts = message_key.splitn(3, ':');
     let account = parts.next().unwrap_or("");
-    let validity = parts.next().and_then(|value| value.parse().ok()).unwrap_or(0);
-    let uid = parts.next().and_then(|value| value.parse().ok()).unwrap_or(0);
+    let validity = parts
+        .next()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let uid = parts
+        .next()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
     if !account.is_empty() && uid > 0 {
         set_mail_action(conn, account, validity, uid, action)?;
     }

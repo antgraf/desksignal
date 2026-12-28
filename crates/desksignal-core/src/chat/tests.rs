@@ -13,7 +13,7 @@ use crate::db::open_database;
 use crate::events::record_sms_event;
 use crate::mail::StoredMailMessage;
 use crate::ports::{MemoryPorts, SecretStore};
-use crate::settings::{load_settings, save_settings, Settings};
+use crate::settings::Settings;
 use crate::sms::IncomingMessage;
 
 fn db() -> (tempfile::TempDir, Mutex<Connection>) {
@@ -104,21 +104,17 @@ fn chat_key_stays_in_the_secret_store() {
 
 #[test]
 fn settings_keep_a_user_model_id() {
-    let (_dir, db) = db();
-    let saved = save_settings(
-        &db.lock().unwrap(),
-        &Settings {
-            chat_provider: "ollama".into(),
-            chat_base_url: " http://127.0.0.1:11434/v1 ".into(),
-            chat_model: "  llama-custom  ".into(),
-            ..Settings::default()
-        },
-    )
+    let saved = Settings {
+        chat_provider: "ollama".into(),
+        chat_base_url: " http://127.0.0.1:11434/v1 ".into(),
+        chat_model: "  llama-custom  ".into(),
+        ..Settings::default()
+    }
+    .normalized()
     .unwrap();
     assert_eq!(saved.chat_provider, "ollama");
     assert_eq!(saved.chat_base_url, "http://127.0.0.1:11434/v1");
     assert_eq!(saved.chat_model, "llama-custom");
-    assert_eq!(load_settings(&db.lock().unwrap()).unwrap(), saved);
 }
 
 #[test]

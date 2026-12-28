@@ -1,9 +1,8 @@
 //! Only portable settings and explicitly allowed API keys cross the file boundary.
 use crate::{
-    filter::GATEWAY_SECRET, save_settings, settings::validate_chat_url, Autostart, Error, Result,
-    SecretStore, Settings, CHAT_SECRET,
+    filter::GATEWAY_SECRET, settings::validate_chat_url, Autostart, Error, Result, SecretStore,
+    Settings, SettingsManager, CHAT_SECRET,
 };
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
 const KEYS: [&str; 2] = [CHAT_SECRET, GATEWAY_SECRET];
@@ -26,6 +25,7 @@ pub fn export(settings: &Settings, secrets: Option<&dyn SecretStore>) -> Result<
 // Never serialize the parsed file or include untrusted names/values in diagnostics.
 pub struct Change {
     settings: Settings,
+    replace: bool,
     keys: Vec<(&'static str, String)>,
     warnings: Vec<String>,
 }
@@ -34,9 +34,20 @@ impl Change {
     pub fn preferences(settings: Settings) -> Self {
         Self {
             settings,
+            replace: true,
             keys: vec![],
             warnings: vec![],
         }
+    }
+
+    pub fn patch(
+        manager: &SettingsManager,
+        changes: serde_json::Map<String, Value>,
+    ) -> Result<Self> {
+        Ok(Self {
+            replace: false,
+            ..Self::preferences(manager.patch(changes)?)
+        })
     }
 
     pub fn import(bytes: &[u8], current: &Settings, store: &dyn SecretStore) -> Result<Self> {
@@ -61,32 +72,8 @@ impl Change {
             warnings.push("Skipped unknown file sections.".into());
         }
 
-        // Test fields individually against the same schema and validation as Save.
-        let mut merged = serde_json::to_value(Settings::default())?;
-        let defaults = merged.as_object().unwrap();
-        if fields.keys().any(|name| !defaults.contains_key(name)) {
-            warnings.push("Skipped unknown settings.".into());
-        }
-        let mut valid = 0;
-        for (name, value) in merged.as_object_mut().unwrap() {
-            let Some(input) = fields.get(name) else {
-                warnings.push(format!("Missing {name}. Used the default."));
-                continue;
-            };
-            let mut candidate = serde_json::to_value(Settings::default())?;
-            candidate[name] = input.clone();
-            let parsed = serde_json::from_value::<Settings>(candidate)
-                .ok()
-                .and_then(|s| s.normalized().ok())
-                .filter(|s| validate_chat_url(&s.chat_base_url).is_ok());
-            if parsed.is_none() {
-                warnings.push(format!("Invalid {name}. Used the default."));
-                continue;
-            }
-            *value = input.clone();
-            valid += 1;
-        }
-        change.settings = serde_json::from_value::<Settings>(merged)?.normalized()?;
+        let (settings, mut valid) = Settings::decode(fields, true, warnings)?;
+        change.settings = settings;
         if !change.settings.helper_path.is_empty()
             && change.settings.helper_path != current.helper_path
         {
@@ -133,15 +120,15 @@ impl Change {
         Ok(change)
     }
 
-    // SQLite cannot transact with the OS. Restore previous values if a later step fails.
+    // Publish the staged file last. Undo external changes if any step fails.
     pub fn apply(
         self,
-        db: &mut Connection,
+        manager: &mut SettingsManager,
         store: &dyn SecretStore,
         startup: &dyn Autostart,
     ) -> Result<(Settings, Vec<String>)> {
-        let tx = db.transaction()?;
-        let saved = save_settings(&tx, &self.settings)?;
+        let saved = self.settings.normalized()?;
+        let staged = manager.prepare(&saved, self.replace)?;
         let previous = startup.is_enabled()?;
         let mut undo = vec![];
         let mut changed_startup = false;
@@ -155,7 +142,7 @@ impl Change {
                 changed_startup = true;
                 startup.set_enabled(saved.launch_at_login)?;
             }
-            tx.commit()?;
+            manager.commit(staged, saved.clone(), self.replace)?;
             Ok(())
         })();
         if let Err(error) = result {
@@ -181,12 +168,13 @@ impl Change {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{load_settings, open_database, MemoryPorts};
+    use crate::{open_database, MemoryPorts};
 
     #[test]
     fn optional_keys_round_trip_only_through_vault() {
         let dir = tempfile::tempdir().unwrap();
-        let mut db = open_database(&dir.path().join("test.db")).unwrap();
+        let db = open_database(&dir.path().join("test.db")).unwrap();
+        let mut manager = SettingsManager::open(dir.path(), &db).unwrap();
         let source = MemoryPorts::default();
         source.set(CHAT_SECRET, "private-chat").unwrap();
         source.set(GATEWAY_SECRET, "private-gateway").unwrap();
@@ -206,15 +194,21 @@ mod tests {
         for bytes in [backup, plain] {
             let change = Change::import(&bytes, &Settings::default(), &target).unwrap();
             assert!(change
-                .apply(&mut db, &target, &target)
+                .apply(&mut manager, &target, &target)
                 .unwrap()
                 .1
                 .is_empty());
-            assert_eq!(load_settings(&db).unwrap(), prefs);
+            assert_eq!(
+                SettingsManager::open(dir.path(), &db).unwrap().current,
+                prefs
+            );
             assert!(target.is_enabled().unwrap());
             for name in KEYS {
                 assert_eq!(target.get(name).unwrap(), source.get(name).unwrap());
             }
+            assert!(!std::fs::read_to_string(manager.path())
+                .unwrap()
+                .contains("private-"));
             let count: i64 = db
                 .query_row(
                     "SELECT count(*) FROM settings WHERE value LIKE '%private-%'",
@@ -225,9 +219,12 @@ mod tests {
             assert_eq!(count, 0);
         }
         Change::preferences(Settings::default())
-            .apply(&mut db, &target, &target)
+            .apply(&mut manager, &target, &target)
             .unwrap();
-        assert_eq!(load_settings(&db).unwrap(), Settings::default());
+        assert_eq!(
+            SettingsManager::open(dir.path(), &db).unwrap().current,
+            Settings::default()
+        );
         assert!(!target.is_enabled().unwrap());
         assert!(target.get(CHAT_SECRET).unwrap().is_some());
     }
@@ -280,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_failure_restores_database_and_keys() {
+    fn startup_failure_preserves_file_and_restores_keys() {
         struct Denied;
         impl Autostart for Denied {
             fn is_enabled(&self) -> Result<bool> {
@@ -295,14 +292,18 @@ mod tests {
             }
         }
         let dir = tempfile::tempdir().unwrap();
-        let mut db = open_database(&dir.path().join("test.db")).unwrap();
+        let db = open_database(&dir.path().join("test.db")).unwrap();
+        let mut manager = SettingsManager::open(dir.path(), &db).unwrap();
         let store = MemoryPorts::default();
         store.set(CHAT_SECRET, "previous").unwrap();
         let file = json!({"settings":{"launchAtLogin":true},"secrets":{"chat.api_key":"new","gateway.api_key":"new"}});
         let change =
             Change::import(file.to_string().as_bytes(), &Settings::default(), &store).unwrap();
-        assert!(change.apply(&mut db, &store, &Denied).is_err());
-        assert_eq!(load_settings(&db).unwrap(), Settings::default());
+        assert!(change.apply(&mut manager, &store, &Denied).is_err());
+        assert_eq!(
+            SettingsManager::open(dir.path(), &db).unwrap().current,
+            Settings::default()
+        );
         assert_eq!(store.get(CHAT_SECRET).unwrap().as_deref(), Some("previous"));
         assert_eq!(store.get(GATEWAY_SECRET).unwrap(), None);
     }

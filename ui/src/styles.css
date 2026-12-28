@@ -185,3 +185,22 @@ button.link {
   max-height: 280px;
   overflow: auto;
 }
+
+.preferences, .options {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.preferences > legend {
+  color: #a9c8e5;
+  font-weight: 600;
+  padding: 0 0 6px;
+}
+
+.options > legend {
+  padding: 0 0 4px;
+}

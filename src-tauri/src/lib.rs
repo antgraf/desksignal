@@ -10,11 +10,12 @@ use std::sync::{Arc, Mutex};
 
 use desksignal_core::{
     app_data_dir, create_with_reminder, database_path, fire_due_reminders, list_reminders,
-    list_sms_events, load_oauth_client, load_settings, resolve_helper_path,
+    list_sms_events, load_oauth_client, resolve_helper_path,
     schedule_event_reminder, utc_now_rfc3339, AssistantRuntime, Autostart, CalendarCreation,
     CalendarEvent, CalendarProvider, CalendarReminder, Conversation, FilterEngine, GoogleCalendar,
     GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, MailRuntime, NewCalendarEvent,
-    Notifier, SendResult, Settings, SmsMessage, SmsStorage, StoredSmsEvent, Tray,
+    Notifier, SendResult, Settings, SettingsManager, SmsMessage, SmsStorage, StoredSmsEvent, Tray,
+    SETTINGS_SCHEMA,
 };
 use rusqlite::Connection;
 use tauri::menu::{Menu, MenuItem};
@@ -31,7 +32,7 @@ pub(crate) struct AppState {
     // A chat turn reads the vault on each tool round. Keep its endpoint and key together.
     configuration: Mutex<()>,
     pub(crate) db: Mutex<Connection>,
-    pub(crate) settings: Arc<Mutex<Settings>>,
+    pub(crate) settings: Arc<Mutex<SettingsManager>>,
     helper: HelperSupervisor,
     sms_storage: SmsStorage,
     tray: TauriTray,
@@ -40,7 +41,7 @@ pub(crate) struct AppState {
     pub(crate) secrets: Arc<KeyringSecrets>,
     calendar: Arc<GoogleCalendar>,
     pub(crate) mail: MailRuntime,
-    pub(crate) filter: FilterEngine,
+    pub(crate) filter: Arc<FilterEngine>,
     pub(crate) assistant: AssistantRuntime,
 }
 
@@ -56,6 +57,8 @@ struct CalendarStatus {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
+    schema: &'static serde_json::Value,
+    settings_warnings: Vec<String>,
     settings: Settings,
     helper: HelperSnapshot,
     launch_at_login: bool,
@@ -92,11 +95,11 @@ fn publish_tray(state: &AppState) {
 
 #[tauri::command]
 fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
-    let settings = state
+    let (settings, settings_warnings) = state
         .settings
         .lock()
-        .map_err(|_| "Settings are unavailable.".to_string())?
-        .clone();
+        .map(|m| (m.current.clone(), m.warnings.clone()))
+        .map_err(|_| "Settings are unavailable.".to_string())?;
     let launch_at_login = state
         .autostart
         .is_enabled()
@@ -117,6 +120,8 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
     publish_tray(&state);
     Ok(Snapshot {
         settings,
+        schema: &SETTINGS_SCHEMA,
+        settings_warnings,
         helper: state.helper.snapshot(),
         launch_at_login,
         data_dir,
@@ -190,7 +195,7 @@ fn test_notification(state: State<AppState>) -> Result<(), String> {
         .settings
         .lock()
         .map_err(|_| "Settings are unavailable.".to_string())?
-        .clone();
+        .current.clone();
     if !settings.notifications_enabled {
         return Err("Notifications are turned off in settings.".into());
     }
@@ -319,7 +324,7 @@ fn start_reminder_loop(app: AppHandle) {
         let enabled = state
             .settings
             .lock()
-            .map(|settings| settings.notifications_enabled)
+            .map(|m| m.current.notifications_enabled)
             .unwrap_or(false);
         if enabled {
             let _ = register_windows_toast_identity();
@@ -347,7 +352,7 @@ fn handle_helper_event(app: &AppHandle, event: HelperEvent) {
             let notifications = state
                 .settings
                 .lock()
-                .map(|settings| settings.notifications_enabled)
+                .map(|m| m.current.notifications_enabled)
                 .unwrap_or(false);
             if let Ok(Some(event)) = triaged {
                 let action = state
@@ -384,7 +389,8 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir).map_err(|err| err.to_string())?;
             let db = desksignal_core::open_database(&database_path(&data_dir))
                 .map_err(|err| err.to_string())?;
-            let settings = load_settings(&db).map_err(|err| err.to_string())?;
+            let manager = SettingsManager::open(&data_dir, &db).map_err(|err| err.to_string())?;
+            let settings = manager.current.clone();
 
             let handle = app.handle().clone();
             let autostart = TauriAutostart::new(handle.clone());
@@ -392,11 +398,11 @@ pub fn run() {
 
             let (event_tx, event_rx) = mpsc::channel::<HelperEvent>();
 
-            let settings_handle = Arc::new(Mutex::new(settings.clone()));
+            let settings_handle = Arc::new(Mutex::new(manager));
             let settings_lookup = Arc::clone(&settings_handle);
             let helper = HelperSupervisor::start_with_events(
                 move || {
-                    let settings = settings_lookup.lock().ok()?.clone();
+                    let settings = settings_lookup.lock().ok()?.current.clone();
                     locate_helper(&settings)
                 },
                 vec!["--stdio".into()],
@@ -452,7 +458,9 @@ pub fn run() {
             let secrets = Arc::new(KeyringSecrets);
             let calendar = GoogleCalendar::new(secrets.clone(), GoogleEndpoints::production())
                 .map_err(|err| err.to_string())?;
-            let filter = FilterEngine::production(secrets.clone());
+            let filter = Arc::new(
+                FilterEngine::production(secrets.clone()).with_settings(settings_handle.clone()),
+            );
             let assistant = AssistantRuntime::production(secrets.clone(), &settings);
             let state = AppState {
                 configuration: Mutex::new(()),
@@ -465,7 +473,7 @@ pub fn run() {
                 notifier: TauriNotifier::new(handle.clone()),
                 secrets: secrets.clone(),
                 calendar: Arc::new(calendar),
-                mail: MailRuntime::new(secrets),
+                mail: MailRuntime::new(secrets).with_filter(filter.clone()),
                 filter,
                 assistant,
             };

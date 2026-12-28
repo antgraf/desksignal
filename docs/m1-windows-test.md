@@ -34,7 +34,8 @@ A previously paired phone should come back as `ready` without a new sign-in. If 
 - **Launch at login** writes the Windows startup entry.
 - **Notifications** must be on for **Test notification**.
 - **Helper path** can point at `desksignal-messages.exe`. Leave it empty to use the copy beside the app. Restart DeskSignal after changing the path.
-- Settings and the database live in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.
+- Choose **Save settings**. Verify that `%LOCALAPPDATA%\DeskSignal\settings.json` contains the changed preferences. Defaults are omitted. Runtime data stays in `desksignal.db`.
+- On upgrade, check that existing preferences survive the first launch and restart. Edit notifications in the main window, save a model in the assistant, then save the main window and verify both changes survive a restart.
 - The helper's Google session stays in `%LOCALAPPDATA%\DeskSignal\MessagesProfile`. Do not copy that folder into the repository.
 
 ## Pass

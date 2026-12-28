@@ -90,6 +90,10 @@ times, reaping, a visible failure and recovery with a responsive replacement.
 
 ## CORE-4 · P2 · Save settings consistently across SQLite, memory and Windows
 
+**Current implementation.** [Static preferences](../../README.md#preferences-on-windows)
+now use a staged JSON replacement. The original SQLite finding below is historical.
+Settings and transfer tests cover Windows startup failure and failed file publication.
+
 **Failure.** `save_settings` in `src/settings.rs:53–63,81–88` issues three
 independent writes. Replaying the schema and upsert SQL in Node's in-memory
 SQLite with a `BEFORE INSERT` trigger raising `ABORT` on `helper_path` left
