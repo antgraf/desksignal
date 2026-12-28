@@ -41,6 +41,16 @@ See:
 
 The core is the `desksignal-core` crate. It owns SQLite, settings, and the ports for tray, autostart, notifications, and secrets. `src-tauri` is the Windows tray shell.
 
+### Try the workspace preview
+
+Choose **Preview workspace** at the top of the main window. Explore Today,
+search sample messages and events with Ctrl+K, or open the text from Maya and
+try **Suggest 15:30**. Use **Menu** and **Details** on smaller windows. Esc closes
+the top layer. Exiting clears preview drafts and read state. Copying is simulated,
+sending is disabled and no sample data goes to providers. Existing live controls
+remain in the main window. See the [UX handoff](docs/ux/README.md#implementation-handoff)
+for the next integration steps.
+
 ### Preferences on Windows
 
 **Save settings** applies general and classifier preferences. **Save chat settings**
@@ -49,6 +59,13 @@ The Rust settings manager validates and merges them, stages a file in the same
 directory, then replaces `%LOCALAPPDATA%\DeskSignal\settings.json` after the
 Windows changes succeed. Edit the file manually only while DeskSignal is closed.
 The manager coordinates windows within one process.
+
+**Settings → General → Theme** defaults to **System**, following Windows as its
+app colors change. Choose **Light** or **Dark** for a fixed palette. Changes
+preview in the main window. **Save settings** applies them to both windows.
+**Discard** cancels all pending general and classifier edits. **Reset settings**
+restores System along with the other defaults. Windows contrast themes take
+precedence without changing the saved choice.
 
 On first launch without the file, DeskSignal moves the seven legacy preferences
 from SQLite and removes those rows only after writing JSON. Runtime data remains

@@ -311,6 +311,7 @@ mod tests {
         let manager = SettingsManager::open(dir.path(), &db).unwrap();
         assert!(manager.warnings.is_empty());
         let prefs = manager.current;
+        assert_eq!(prefs.theme, "system");
         assert!(prefs.launch_at_login);
         assert!(!prefs.notifications_enabled);
         assert_eq!(prefs.helper_path, "helper.exe");
@@ -391,6 +392,7 @@ mod tests {
             json!({"version":1,"preferences":{"classifierBackend":"local","chatModel":"my-model"}})
         );
         for bad in [
+            json!({"theme":"unknown"}),
             json!({"chatProvider":"unknown"}),
             json!({"notificationsEnabled":"false"}),
             json!({"gateway.api_key":"no"}),

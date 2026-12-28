@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useSystemTheme } from "./theme";
 
 export type Settings = Record<string, boolean | string>;
 type Field = {
@@ -40,7 +41,11 @@ export function usePreferences() {
     replace(await invoke<Settings>("save_app_settings", { changes }));
   }
 
-  return { values: base && { ...base, ...changes }, edit, save, replace, setBase };
+  return {
+    values: base && { ...base, ...changes }, edit, save, replace, setBase,
+    dirty: Object.keys(changes).length > 0,
+    discard: () => setChanges({}),
+  };
 }
 
 export function Preferences({ schema, assistant = false, values, disabled, onChange }: {
@@ -50,6 +55,7 @@ export function Preferences({ schema, assistant = false, values, disabled, onCha
   disabled: boolean;
   onChange: (id: string, value: string | boolean) => void;
 }) {
+  const system = useSystemTheme();
   return schema.groups.filter(group => (group.id === "assistant") === assistant).map(group => (
     <fieldset className="preferences" key={group.id} disabled={disabled}>
       {!assistant && <legend>{group.label}</legend>}
@@ -72,6 +78,7 @@ export function Preferences({ schema, assistant = false, values, disabled, onCha
                     <input type="radio" name={id} checked={value === option.value}
                       onChange={() => onChange(id, option.value)} />
                     {option.label}
+                    {id === "theme" && option.value === "system" && (system === "dark" ? " (Dark)" : " (Light)")}
                   </label>
                 ))}
               </fieldset>

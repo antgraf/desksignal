@@ -1,3 +1,4 @@
+import { Preview } from "./Preview";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CalendarView } from "./CalendarView";
@@ -5,6 +6,7 @@ import { FilterView } from "./FilterView";
 import { MailView } from "./MailView";
 
 import { Preferences, usePreferences, type Schema, type Settings } from "./Preferences";
+import { useThemePreview } from "./theme";
 
 type HelperSnapshot = {
   running: boolean;
@@ -88,9 +90,11 @@ const STATE_TEXT: Record<string, string> = {
 };
 
 export function App() {
+  const [preview, setPreview] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const preferences = usePreferences();
   const draft = preferences.values;
+  useThemePreview(draft ? draft.theme ?? "system" : undefined);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -269,6 +273,11 @@ export function App() {
     <main>
       <header>
         <h1>DeskSignal</h1>
+        <button onClick={() => setPreview(true)}>Preview workspace</button>
+        {preview && <Preview exit={settings => {
+          setPreview(false);
+          if (settings) requestAnimationFrame(() => document.getElementById("settings-heading")?.focus());
+        }} />}
         <p className="muted">
           Sign in to Google Messages, read a conversation, and send a reply. This uses the official web client.
           Google offers no API for that.
@@ -473,7 +482,7 @@ export function App() {
       </section>
 
       <section className="card">
-        <h2>Settings</h2>
+        <h2 id="settings-heading" tabIndex={-1}>Settings</h2>
         {snapshot?.settingsWarnings?.map(message => <p className="error" role="alert" key={message}>{message}</p>)}
         {snapshot && draft && <Preferences schema={snapshot.schema} values={draft} disabled={busy}
           onChange={(id, value) => preferences.edit({ [id]: value })} />}
@@ -481,6 +490,9 @@ export function App() {
         <div className="row">
           <button type="button" disabled={busy} onClick={() => void save()}>
             Save settings
+          </button>
+          <button type="button" className="secondary" disabled={busy || !preferences.dirty} onClick={preferences.discard}>
+            Discard
           </button>
           <button type="button" className="secondary" disabled={busy || !draft} onClick={() => confirmSettings("Export")}>
             Export settings

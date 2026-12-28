@@ -510,6 +510,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            settings::get_theme,
             refresh_status,
             show_messages,
             hide_messages,

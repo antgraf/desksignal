@@ -182,6 +182,7 @@ mod tests {
             .set("gmail.refresh_token", "private-account")
             .unwrap();
         let prefs = Settings {
+            theme: "dark".into(),
             launch_at_login: true,
             chat_model: "model".into(),
             ..Default::default()
