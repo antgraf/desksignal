@@ -47,7 +47,7 @@ On x64 Windows 10 or 11, open a 64-bit terminal at the repo root. Setup needs in
 | Command | What it does |
 | --- | --- |
 | `.\setup.bat` | Installs missing tools and restores npm, Cargo and NuGet dependencies. Rerun after changing lockfiles. |
-| `.\build.bat` | Builds the release UI, Tauri app and Messages solution. Places `desksignal.exe` and the self-contained `desksignal-messages.exe` in `target\release` without an installer. |
+| `.\build.bat` | Builds the release UI, Tauri app and Messages solution. Places `desksignal.exe` and the self-contained `desksignal-messages.exe` in `target\x86_64-pc-windows-msvc\release` without an installer. |
 | `.\test.bat` | Runs the build, then the Rust core, .NET, UI and Messages page tests. |
 | `.\start.bat` | Runs the build, then launches DeskSignal in the system tray. |
 

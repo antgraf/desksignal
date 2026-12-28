@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot)
 # See packages installed by setup even from a terminal with a stale PATH.
 $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-$env:CARGO_BUILD_TARGET = $null
+$env:CARGO_BUILD_TARGET = 'x86_64-pc-windows-msvc'
 $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
 $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$HOME\.cargo" }
@@ -41,21 +41,22 @@ switch ($Action) {
         Invoke-Checked npm.cmd ci
         Invoke-Checked npm.cmd ci --prefix ui
         Invoke-Checked npm.cmd ci --prefix sms-web-helper/page
-        Invoke-Checked cargo.exe fetch --locked --target x86_64-pc-windows-msvc
+        Invoke-Checked cargo.exe fetch --locked --target $env:CARGO_BUILD_TARGET
         Invoke-Checked dotnet.exe restore sms-web-helper/DeskSignal.Messages.slnx
         Write-Host 'Setup complete. Run build.bat, test.bat or start.bat.'
     }
     build {
-        Invoke-Checked npm.cmd run build '--' --no-bundle '--' --locked
-        if (!(Test-Path target/release/desksignal.exe)) { throw 'Missing target/release/desksignal.exe. Check Cargo target settings.' }
+        $outputDir = "target/$env:CARGO_BUILD_TARGET/release"
+        Invoke-Checked npm.cmd run build '--' --target $env:CARGO_BUILD_TARGET --no-bundle '--' --locked
+        if (!(Test-Path "$outputDir/desksignal.exe")) { throw "Missing $outputDir/desksignal.exe." }
         Invoke-Checked dotnet.exe build sms-web-helper/DeskSignal.Messages.slnx -c Release
         Invoke-Checked dotnet.exe publish sms-web-helper/src/Helper -c Release -r win-x64 --self-contained true `
             /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:DebugType=none `
             -o sms-web-helper/dist/desksignal-messages
-        Copy-Item sms-web-helper/dist/desksignal-messages/desksignal-messages.exe target/release/
+        Copy-Item sms-web-helper/dist/desksignal-messages/desksignal-messages.exe $outputDir/
     }
     test {
-        Invoke-Checked cargo.exe test --locked -p desksignal-core
+        Invoke-Checked cargo.exe test --locked --package desksignal-core
         Invoke-Checked dotnet.exe test sms-web-helper/tests/Tests -c Release --no-build
         $env:CHROME_PATH = Find-Chrome
         Invoke-Checked npm.cmd test --prefix ui
