@@ -43,7 +43,7 @@ switch ($Action) {
         Invoke-Checked npm.cmd ci --prefix sms-web-helper/page
         Invoke-Checked cargo.exe fetch --locked --target $env:CARGO_BUILD_TARGET
         Invoke-Checked dotnet.exe restore sms-web-helper/DeskSignal.Messages.slnx
-        Write-Host 'Setup complete. Run build.bat, test.bat or start.bat.'
+        Write-Host 'Setup complete. Run build.bat, test.bat or run.bat.'
     }
     build {
         $outputDir = "target/$env:CARGO_BUILD_TARGET/release"
