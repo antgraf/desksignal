@@ -3,7 +3,6 @@ use sha2::{Digest, Sha256};
 
 use crate::error::Result;
 
-
 #[derive(Debug, Clone)]
 pub struct QueuedMiss {
     pub id: i64,
@@ -67,12 +66,16 @@ pub fn enqueue_miss(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn list_queue(conn: &Connection, limit: u32) -> Result<Vec<QueuedMiss>> {
+    list_mail_queue(conn, limit, "mail")
+}
+pub fn list_mail_queue(conn: &Connection, limit: u32, channel: &str) -> Result<Vec<QueuedMiss>> {
     let mut stmt = conn.prepare(
         "SELECT id, channel, message_key, redacted_state, fallback_action, cache_key
-         FROM classifier_queue ORDER BY id LIMIT ?1",
+         FROM classifier_queue WHERE channel=?2 ORDER BY id LIMIT ?1",
     )?;
-    let rows = stmt.query_map([limit], |row| {
+    let rows = stmt.query_map(params![limit, channel], |row| {
         Ok(QueuedMiss {
             id: row.get(0)?,
             channel: row.get(1)?,
@@ -89,8 +92,11 @@ pub fn list_queue(conn: &Connection, limit: u32) -> Result<Vec<QueuedMiss>> {
     Ok(items)
 }
 
+#[cfg(test)]
 pub fn queue_len(conn: &Connection) -> Result<u32> {
-    let count: i64 = conn.query_row("SELECT count(*) FROM classifier_queue", [], |row| row.get(0))?;
+    let count: i64 = conn.query_row("SELECT count(*) FROM classifier_queue", [], |row| {
+        row.get(0)
+    })?;
     Ok(count as u32)
 }
 

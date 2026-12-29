@@ -5,7 +5,7 @@ This build adds a quick assistant window. Gmail, Google Calendar, SMS, rules, an
 ## Before you start
 
 - Windows 10 or 11, 64-bit.
-- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder. Use the helper from this zip. An older helper cannot send, because replies now include the Google Messages account.
+- [Install the separate Messages plugin](plugins/README.md) only for text tests. Skip those checks for a base-only build.
 - The programs are not code-signed. If Windows says the PC is protected, choose **More info**, then **Run anyway**.
 - Chat needs an OpenAI-compatible base URL and a model id. A cheap model id from your provider is enough. DeskSignal does not require a particular vendor.
 - Ollama is optional. If you use it, start Ollama and keep the suggested local URL `http://127.0.0.1:11434/v1`, then enter the model id you pulled.
@@ -23,14 +23,14 @@ This build adds a quick assistant window. Gmail, Google Calendar, SMS, rules, an
 ## Chat and tools
 
 1. Connect Gmail, Google Calendar, and Google Messages as in the earlier notes if you want live data.
-2. Ask the assistant to list recent mail and recent texts.
+2. Enable chat sharing in Connections for the active provider. Ask the assistant to list recent mail and recent texts.
 3. **Pass:** the reply refers to messages DeskSignal already stored. A verification code is not repeated in the chat transcript.
 4. Send yourself a message whose text contains a labeled code, for example `Your verification code is 482193`. Ask the assistant to show the latest code.
 5. **Pass:** the assistant window shows the code with **Copy code**. The transcript says a code is ready. It does not print the digits.
 6. Ask the assistant to list upcoming calendar events.
 7. Ask it to create a short event a few minutes from now.
 8. **Pass:** the event is not created until you choose **Confirm**. After confirm, it appears in Google Calendar and a local reminder is stored.
-9. Ask it to draft an SMS reply.
+9. Open one thread in Live controls, then ask it to draft an SMS reply.
 10. **Pass:** nothing is sent until you choose **Confirm**. Dismiss leaves the conversation unchanged.
 
 ## Ollama

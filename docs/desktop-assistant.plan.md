@@ -60,7 +60,7 @@ Canonical concept: [`concept-and-plan.md`](concept-and-plan.md). Helper details:
 
 ## Stack / IPC
 
-- Tauri + Rust core starts `desksignal-messages.exe --stdio`
+- Tauri + Rust core starts the installed optional plugin with `desksignal-messages.exe --desksignal-plugin`
 - One JSON object per line on stdin/stdout. The helper exits when stdin closes
 - Rust `SmsBridge` consumes `state` and `message` events and calls `conversations.list`, `messages.list`, `send`, `show`, `sign_out`
 - A send that returns `unknown` is never retried automatically

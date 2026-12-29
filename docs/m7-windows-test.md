@@ -1,18 +1,18 @@
 # DeskSignal M7 — Windows install check
 
-This build is the friend-install zip: `DeskSignal.exe`, `desksignal-messages.exe`, license notices, and the install guide. Mail, calendar, SMS, Jev, and the assistant stay in the same app.
+Test the separate host and optional Google Messages archives, license notices and install guide.
 
 ## Before you start
 
 - Windows 10 or 11, 64-bit.
-- Use the M7 zip only. Keep both programs in the same folder.
+- Use the two archives from the same approved build.
 - The programs are unsigned. Check the source of the zip before opening it.
 - Use a fresh Windows profile or one that has never acknowledged the warning. Resetting preferences leaves the acknowledgment intact.
 - Do not put secrets, tokens, or message bodies in the repository.
 
 ## Install
 
-1. Unzip the folder outside any source checkout.
+1. Extract the host alone outside any checkout. Verify it starts without any text features or account warning. Quit, then extract the plugin zip into the host folder.
 2. Confirm `README.md`, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, and `licenses\` are present.
 3. Start `DeskSignal.exe`, open it from the tray and choose **Live controls** from the **Today** preview.
 4. **Pass:** the first-run card **Google Messages account risk** is visible. It says web automation can conflict with Google's Terms of Service and can put the account at risk. It also says a text is sent only when you choose Send or Confirm.

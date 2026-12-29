@@ -1,6 +1,6 @@
 # Contract and release acceptance
 
-These are tests for the implementing agent. Only the **structural** example checks run in this design PR. No live Google account or new dependency is needed for them. From the repository root on PowerShell 7.5+ run:
+This is the release matrix. Automated coverage includes real pipes with two synthetic providers, browser fixtures, storage isolation and .NET handshake tests. Passing CI alone does not establish every lifecycle and real-phone case. From the repository root on PowerShell 7.5+ run:
 
 ```powershell
 pwsh -NoProfile -File docs/plugins/check-examples.ps1

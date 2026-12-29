@@ -7,7 +7,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        var channel = args.Contains("--stdio") ? new StdioChannel(Console.OpenStandardInput(), Console.OpenStandardOutput()) : null;
+        var plugin = args is ["--desksignal-plugin"];
+        var channel = plugin || args.Contains("--stdio") ? new StdioChannel(Console.OpenStandardInput(), Console.OpenStandardOutput()) : null;
+        if (plugin && !channel!.Negotiate()) return 4;
         ApplicationConfiguration.Initialize();
 
         // Two helpers would take the Google Messages session from each other.

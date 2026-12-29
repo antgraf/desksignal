@@ -1,11 +1,11 @@
 # Third-party notices
 
 DeskSignal itself is under the MIT License. See [`LICENSE`](LICENSE).
-The Windows zip ships `DeskSignal.exe` and `desksignal-messages.exe`.
+Separate Windows archives ship `DeskSignal.exe` and the optional `desksignal-messages.exe`.
 Those programs include the libraries listed here. Full license texts,
 when the package provides them, are under [`licenses/`](licenses/).
 
-This list is for the bundled desktop app and Messages helper.
+This list is for the desktop app and optional Messages plugin.
 Build tools such as the Tauri CLI and test runners are not included.
 
 ## Microsoft WebView2 SDK
@@ -59,12 +59,16 @@ Source for those crates is available from crates.io.
 | `base64` | 0.22.1 | MIT OR Apache-2.0 |
 | `base64` | 0.23.1 | MIT OR Apache-2.0 |
 | `bit-set` | 0.11.1 | Apache-2.0 OR MIT |
+| `bit-set` | 0.8.0 | Apache-2.0 OR MIT |
 | `bit-vec` | 0.10.2 | Apache-2.0 OR MIT |
+| `bit-vec` | 0.8.0 | Apache-2.0 OR MIT |
 | `bitflags` | 2.13.2 | MIT OR Apache-2.0 |
 | `block-buffer` | 0.10.4 | MIT OR Apache-2.0 |
 | `block-buffer` | 0.12.3 | MIT OR Apache-2.0 |
+| `borrow-or-share` | 0.2.4 | MIT-0 |
 | `brotli` | 9.1.6 | BSD-3-Clause AND MIT |
 | `brotli-decompressor` | 6.4.2 | BSD-3-Clause/MIT |
+| `bytecount` | 0.6.9 | Apache-2.0/MIT |
 | `byteorder` | 1.5.1 | Unlicense OR MIT |
 | `bytes` | 1.12.2 | MIT |
 | `camino` | 1.2.6 | MIT OR Apache-2.0 |
@@ -77,6 +81,7 @@ Source for those crates is available from crates.io.
 | `cfg_aliases` | 0.2.2 | MIT |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 |
 | `chrono` | 0.4.46 | MIT OR Apache-2.0 |
+| `command-group` | 5.0.1 | Apache-2.0 OR MIT |
 | `const-oid` | 0.10.3 | Apache-2.0 OR MIT |
 | `cookie` | 0.18.4 | MIT OR Apache-2.0 |
 | `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 |
@@ -107,18 +112,22 @@ Source for those crates is available from crates.io.
 | `dtoa-short` | 0.3.5 | MPL-2.0 |
 | `dunce` | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | `dyn-clone` | 1.0.20 | MIT OR Apache-2.0 |
+| `email_address` | 0.2.10 | MIT OR Apache-2.0 |
 | `embed-resource` | 3.0.12 | MIT |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT |
 | `erased-serde` | 0.4.12 | MIT OR Apache-2.0 |
 | `fallible-iterator` | 0.3.0 | MIT/Apache-2.0 |
 | `fallible-streaming-iterator` | 0.1.9 | MIT/Apache-2.0 |
+| `fancy-regex` | 0.16.2 | MIT |
 | `fastrand` | 2.5.0 | Apache-2.0 OR MIT |
 | `fdeflate` | 0.3.7 | MIT OR Apache-2.0 |
 | `find-msvc-tools` | 0.1.18 | MIT OR Apache-2.0 |
 | `flate2` | 1.1.11 | MIT OR Apache-2.0 |
+| `fluent-uri` | 0.3.2 | MIT |
 | `fnv` | 1.0.7 | Apache-2.0 / MIT |
 | `foldhash` | 0.2.0 | Zlib |
 | `form_urlencoded` | 1.2.3 | MIT OR Apache-2.0 |
+| `fraction` | 0.15.4 | MIT OR Apache-2.0 |
 | `futures-channel` | 0.3.34 | MIT OR Apache-2.0 |
 | `futures-core` | 0.3.34 | MIT OR Apache-2.0 |
 | `futures-io` | 0.3.34 | MIT OR Apache-2.0 |
@@ -163,8 +172,10 @@ Source for those crates is available from crates.io.
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 |
 | `json-patch` | 5.0.0 | MIT/Apache-2.0 |
 | `jsonptr` | 0.8.2 | MIT OR Apache-2.0 |
+| `jsonschema` | 0.33.0 | MIT |
 | `keyboard-types` | 0.8.3 | MIT OR Apache-2.0 |
 | `keyring` | 3.6.3 | MIT OR Apache-2.0 |
+| `lazy_static` | 1.5.1 | MIT OR Apache-2.0 |
 | `libc` | 0.2.192 | MIT OR Apache-2.0 |
 | `libsqlite3-sys` | 0.30.1 | MIT |
 | `litemap` | 0.8.3 | Unicode-3.0 |
@@ -180,10 +191,18 @@ Source for those crates is available from crates.io.
 | `muda` | 0.22.3 | Apache-2.0 OR MIT |
 | `new_debug_unreachable` | 1.0.6 | MIT |
 | `notify-rust` | 4.19.1 | MIT OR Apache-2.0 |
+| `num` | 0.4.3 | MIT OR Apache-2.0 |
+| `num-bigint` | 0.4.8 | MIT OR Apache-2.0 |
+| `num-cmp` | 0.1.0 | MIT/Apache-2.0 |
+| `num-complex` | 0.4.6 | MIT OR Apache-2.0 |
 | `num-conv` | 0.2.2 | MIT OR Apache-2.0 |
+| `num-integer` | 0.1.47 | MIT OR Apache-2.0 |
+| `num-iter` | 0.1.46 | MIT OR Apache-2.0 |
+| `num-rational` | 0.4.2 | MIT OR Apache-2.0 |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 |
 | `once_cell` | 1.21.4 | MIT OR Apache-2.0 |
 | `option-ext` | 0.2.0 | MPL-2.0 |
+| `outref` | 0.5.2 | MIT |
 | `parking_lot` | 0.12.5 | MIT OR Apache-2.0 |
 | `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 |
 | `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 |
@@ -213,6 +232,9 @@ Source for those crates is available from crates.io.
 | `rand_core` | 0.6.4 | MIT OR Apache-2.0 |
 | `rand_pcg` | 0.10.3 | MIT OR Apache-2.0 |
 | `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib |
+| `ref-cast` | 1.0.27 | MIT OR Apache-2.0 |
+| `ref-cast-impl` | 1.0.27 | MIT OR Apache-2.0 |
+| `referencing` | 0.33.0 | MIT |
 | `regex` | 1.13.2 | MIT OR Apache-2.0 |
 | `regex-automata` | 0.4.19 | MIT OR Apache-2.0 |
 | `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 |
@@ -311,8 +333,10 @@ Source for those crates is available from crates.io.
 | `utf8_iter` | 1.1.0 | Apache-2.0 OR MIT |
 | `utf_types` | 1.0.0 | Apache-2.0 OR MIT |
 | `uuid` | 1.30.0 | Apache-2.0 OR MIT |
+| `uuid-simd` | 0.8.0 | MIT |
 | `vcpkg` | 0.2.15 | MIT/Apache-2.0 |
 | `version_check` | 0.9.5 | MIT/Apache-2.0 |
+| `vsimd` | 0.8.0 | MIT |
 | `vswhom` | 0.1.0 | MIT |
 | `vswhom-sys` | 0.1.3 | MIT |
 | `walkdir` | 2.5.1 | Unlicense/MIT |
@@ -324,6 +348,7 @@ Source for those crates is available from crates.io.
 | `webview2-com` | 0.39.1 | MIT |
 | `webview2-com-macros` | 0.8.1 | MIT |
 | `webview2-com-sys` | 0.39.1 | MIT |
+| `winapi` | 0.3.9 | MIT/Apache-2.0 |
 | `winapi-util` | 0.1.11 | Unlicense OR MIT |
 | `window-vibrancy` | 0.8.1 | Apache-2.0 OR MIT |
 | `windows` | 0.62.2 | MIT OR Apache-2.0 |

@@ -73,7 +73,7 @@ export function folders(items: Item[]): Folder[] {
   return [
     { id: "today", label: "Today", items: unread.filter(item => item.source === "Text" || item.category === "Important") },
     { id: "unread", label: "All unread", items: unread },
-    grouped("texts", "Texts", items.filter(item => item.source === "Text"), true),
+    ...(items.some(item => item.source === "Text") ? [grouped("texts", "Texts", items.filter(item => item.source === "Text"), true)] : []),
     grouped("voicemail", "Voicemail", []),
     { id: "mail", label: "Mail", items: mail, expanded: true,
       children: ["Important", "Notifications", "Travel", "Other"].map(category =>

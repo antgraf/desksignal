@@ -2,13 +2,13 @@
 
 This guide is for a friend installing DeskSignal from a GitHub release. You do not need the source tree.
 
-DeskSignal is a Windows tray app. It reads Gmail, Google Calendar, and Android SMS/RCS, copies one-time codes, and offers a small assistant. SMS and RCS go through the official Google Messages website, run by `desksignal-messages.exe`.
+DeskSignal is a Windows tray app. It reads Gmail, Google Calendar, and optionally Android SMS/RCS, copies one-time codes, and offers a small assistant. SMS and RCS go through the official Google Messages website, run by `desksignal-messages.exe`.
 
 ## Account risk
 
 DeskSignal drives the official Google Messages web client from another program. Google offers no API for that. Using web automation can conflict with Google's Terms of Service and can put the Google account at risk, including a lock or restriction. Use a personal account you are willing to sign in with. DeskSignal sends a text only when you choose **Send reply** or confirm a draft. It does not send messages on its own.
 
-The first time you open **Live controls**, read the warning before pairing Google Messages.
+With the optional plugin installed, the first time you open **Live controls**, read the warning before pairing Google Messages.
 
 ## What you need
 
@@ -24,17 +24,16 @@ Do not put passwords, client secrets, API keys, tokens, or message text in GitHu
 ## Install from GitHub
 
 1. Open the latest DeskSignal release on [GitHub Releases](https://github.com/antgraf/desksignal/releases).
-2. Download `desksignal-win-x64.zip`.
+2. Download `DeskSignal-0.1.0-win-x64.zip`.
 3. Unzip it into a normal folder, for example `Documents\DeskSignal`. Keep these files together:
    - `DeskSignal.exe`
-   - `desksignal-messages.exe`
    - `LICENSE`
    - `NOTICE`
    - `THIRD_PARTY_NOTICES.md`
    - `licenses\`
 4. The programs are unsigned. Verify that the zip came from the project’s GitHub release before opening it.
 5. Start `DeskSignal.exe`. Left-click the tray icon or choose **Open DeskSignal**. On the **Today** preview, choose **Live controls**.
-6. Read the Google Messages account-risk warning and choose **I understand the account risk**.
+6. If you installed the optional plugin, read the Google Messages account-risk warning and choose **I understand the account risk**.
 
 Closing the window hides it. **Quit** on the tray menu exits DeskSignal and stops the Messages helper.
 
@@ -47,13 +46,19 @@ Settings, the local database, and saved keys stay on this PC:
 
 Treat the Messages profile like a signed-in browser. Do not copy it, or any key, into the repository.
 
-## Google Messages pairing
+## Optional Google Messages plugin
+
+Quit DeskSignal. Verify the source and checksum of `DeskSignal-google.messages-0.1.0-win-x64.zip` and extract it into the same folder as `DeskSignal.exe`. Only install trusted packages. They run as your Windows user. Keep this directory private and launch without administrator privileges. Start DeskSignal and open **Live controls → Connections**. Read the warning before pairing.
+
+History and rules are hidden after a disconnect or restart. AI filtering and chat sharing each require opt-in for the current connection. To remove the plugin, sign out, quit DeskSignal and remove `plugins/google.messages`. Use **Delete local plugin data** to erase local history and rules across providers and clear the classifier cache.
+
+### Pair your phone
 
 1. On the phone, open Google Messages and turn on message previews. Otherwise incoming text is only "New message".
 2. Close messages.google.com in other browsers. Only one web session can be active.
 3. In DeskSignal, choose **Open Google Messages**.
 4. Sign in with the phone's Google account and confirm the pairing on the phone.
-5. **Pass:** the state becomes `ready`. The tray tooltip says SMS ready.
+5. **Pass:** the state becomes `ready`. The tray tooltip includes Google Messages.
 
 If a previous session is still signed in, `ready` can appear without a new sign-in.
 
@@ -122,8 +127,7 @@ The assistant can list mail, texts, and events. Creating a calendar event or sen
 
 ## After install
 
-- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder. Leave **Helper path** empty unless you moved the helper.
-- If the helper state is `helper_missing`, the helper exe is not beside the app.
+- If Connections is missing, check that `plugins/google.messages/plugin.json` and `plugins/google.messages/desksignal-messages.exe` are under the app directory. Loose helpers and saved helper paths are ignored.
 - If the state is `in_use_elsewhere`, close Messages in other browsers and refresh.
 - If a send says **Not confirmed**, check the conversation before sending again. DeskSignal will not resend by itself.
 - License texts for DeskSignal and the bundled libraries are in `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `licenses\`.

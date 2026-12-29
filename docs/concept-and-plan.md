@@ -1,5 +1,7 @@
 # DeskSignal — Concept & Plan
 
+> Text messaging ships as an [optional native plugin](plugins/README.md). The base app skips text features. Plugin pairing is independent of Gmail and Calendar OAuth.
+
 **Audience:** Anton (product owner)  
 **Name:** **DeskSignal**
 

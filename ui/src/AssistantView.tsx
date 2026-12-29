@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -23,7 +23,7 @@ type PendingAction =
       kind: "sendSms";
       id: string;
       conversationId: string;
-      accountPath: string;
+      recipient: string;
       text: string;
     };
 
@@ -58,9 +58,16 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  const revision = useRef(0);
+  async function command(name: string, args?: Record<string, unknown>) {
+    const version = ++revision.current;
+    const result = await invoke<AssistantSnapshot>(name, args);
+    if (version === revision.current) setSnapshot(result);
+    else if (name !== "assistant_snapshot") await command("assistant_snapshot");
+  }
+
   async function load() {
-    const next = await invoke<AssistantSnapshot>("assistant_snapshot");
-    setSnapshot(next);
+    await command("assistant_snapshot");
     const app = await invoke<{ settings: Settings; schema: Schema }>("get_snapshot");
     setSchema(app.schema);
     preferences.replace(app.settings);
@@ -73,11 +80,20 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
       setKey("");
       refresh();
     });
+    const update = () => {
+      setSnapshot(null);
+      setCopied(false);
+      void command("assistant_snapshot").catch(err => setError(String(err)));
+    };
+    const stopPlugins = listen("plugins-changed", update);
+    window.addEventListener("focus", update);
     const stopClear = listen("assistant-cleared", () => {
-      void invoke<AssistantSnapshot>("assistant_snapshot").then(setSnapshot).catch(err => setError(String(err)));
+      void command("assistant_snapshot").catch(err => setError(String(err)));
     });
     return () => {
       void stop.then(unlisten => unlisten());
+      window.removeEventListener("focus", update);
+      void stopPlugins.then(unlisten => unlisten());
       void stopClear.then(unlisten => unlisten());
     };
   }, []);
@@ -106,14 +122,14 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
 
   async function saveKey() {
     await run(async () => {
-      setSnapshot(await invoke<AssistantSnapshot>("assistant_save_key", { key }));
+      await command("assistant_save_key", { key });
       setKey("");
     });
   }
 
   async function clearKey() {
     await run(async () => {
-      setSnapshot(await invoke<AssistantSnapshot>("assistant_clear_key"));
+      await command("assistant_clear_key");
       setKey("");
     });
   }
@@ -123,10 +139,10 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
     const text = draft;
     await run(async () => {
       try {
-        setSnapshot(await invoke<AssistantSnapshot>("assistant_ask", { text }));
+        await command("assistant_ask", { text });
         setDraft("");
       } catch (err) {
-        setSnapshot(await invoke<AssistantSnapshot>("assistant_snapshot"));
+        await command("assistant_snapshot");
         throw err;
       }
     });
@@ -135,16 +151,16 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
   async function confirm(action: PendingAction) {
     await run(async () => {
       if (action.kind === "createEvent") {
-        setSnapshot(await invoke<AssistantSnapshot>("assistant_confirm_event", { id: action.id }));
+        await command("assistant_confirm_event", { id: action.id });
       } else {
-        setSnapshot(await invoke<AssistantSnapshot>("assistant_confirm_sms", { id: action.id }));
+        await command("assistant_confirm_sms", { id: action.id });
       }
     });
   }
 
   async function dismiss(id: string) {
     await run(async () => {
-      setSnapshot(await invoke<AssistantSnapshot>("assistant_dismiss", { id }));
+      await command("assistant_dismiss", { id });
     });
   }
 
@@ -207,7 +223,7 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                setSnapshot(await invoke<AssistantSnapshot>("assistant_clear"));
+                await command("assistant_clear");
               })
             }
           >
@@ -226,7 +242,7 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
             </p>
           ))
         ) : (
-          <p className="muted">Ask about recent mail, texts, codes, or the calendar.</p>
+          <p className="muted">Ask about recent mail, codes, or the calendar.</p>
         )}
       </div>
 
@@ -266,7 +282,7 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
             <>
               <strong>Send SMS?</strong>
               <div>{action.text}</div>
-              <div className="muted">Conversation {action.conversationId}</div>
+              <div className="muted">{action.recipient} · {action.conversationId}</div>
             </>
           )}
           <div className="row">

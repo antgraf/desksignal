@@ -1,6 +1,6 @@
 # ADR 0001 · Optional integrations run as separate processes
 
-**Proposed for approval.** This record describes a target architecture. The current implementation at `7660ab2` still bundles Google Messages. No runtime change is included in this decision.
+**Implemented on the plugin branch, pending release validation.** See the [current implementation notes](../plugins/README.md). The context below describes the pre-plugin host at `7660ab2`.
 
 ## Context
 

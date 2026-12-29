@@ -70,11 +70,6 @@ if (!(rustup.exe toolchain list | Select-String "^$env:RUSTUP_TOOLCHAIN( |$)") -
     Invoke-Checked rustup.exe toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --no-self-update
 }
 
-if (!(Get-Command dotnet.exe -ErrorAction SilentlyContinue) -or !(dotnet.exe --list-sdks | Select-String '^10\.')) {
-    Install-PackageId Microsoft.DotNet.SDK.10
-    $env:Path = "$env:ProgramFiles\dotnet;$env:Path"
-}
-
 $webview = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $runtime = Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$webview",
     "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$webview" -ErrorAction SilentlyContinue
@@ -86,5 +81,4 @@ $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';
 Invoke-Checked git.exe --version
 Invoke-Checked node.exe --version
 Invoke-Checked cargo.exe --version
-Invoke-Checked dotnet.exe --version
 if (!(Find-Chrome)) { throw 'Set CHROME_PATH to chrome.exe, then rerun setup.bat.' }

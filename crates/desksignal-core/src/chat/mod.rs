@@ -15,7 +15,7 @@ pub use openai::{
 pub use provider::{ChatMessage, ChatProvider, ChatRequest};
 pub use runtime::{AssistantRuntime, AssistantSnapshot, AssistantStatus, VisibleMessage};
 pub use secrets::{clear_chat_key, has_chat_key, save_chat_key, CHAT_SECRET};
-pub use tools::{PendingAction, SurfacedOtp};
+pub use tools::{PendingAction, SurfacedOtp, TextAccess};
 
 #[cfg(test)]
 mod tests;

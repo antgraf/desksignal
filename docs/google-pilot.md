@@ -1,5 +1,7 @@
 # Google pilot for Windows
 
+> Text messaging ships as an [optional native plugin](plugins/README.md). The base app skips text features. Plugin pairing is independent of Gmail and Calendar OAuth.
+
 ## Configure once as the maintainer
 
 1. In [Google Cloud](https://console.cloud.google.com/projectcreate), create a dedicated project. Enable [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) and [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com) in it.

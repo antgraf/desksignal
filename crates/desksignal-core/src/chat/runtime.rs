@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::openai::OpenAiChat;
 use super::provider::{ChatMessage, ChatProvider, ChatRequest};
 use super::secrets::has_chat_key;
-use super::tools::{execute_tool, tool_specs, PendingAction, SurfacedOtp};
+use super::tools::{execute_tool, tool_specs, PendingAction, SurfacedOtp, TextAccess};
 use crate::calendar::{create_with_reminder, CalendarEvent, CalendarProvider, NewCalendarEvent};
 use crate::error::{Error, Result};
 use crate::filter::redact_for_classifier;
@@ -19,9 +19,9 @@ use crate::ports::SecretStore;
 use crate::settings::Settings;
 
 const MAX_TOOL_ROUNDS: usize = 8;
-const SYSTEM_PROMPT: &str = "You are DeskSignal, a desktop assistant for Gmail, SMS, and Google Calendar. \
+const SYSTEM_PROMPT: &str = "You are DeskSignal, a desktop assistant for Gmail and Google Calendar. \
 Use tools to read real app data. One-time codes are shown only in DeskSignal; never ask the user to paste a code, and never invent a code. \
-Creating a calendar event or sending an SMS only proposes the action. The user must confirm it in the DeskSignal window. Never claim that an event was created or a message was sent until the user confirms.";
+Creating a calendar event only proposes the action. The user must confirm it in the DeskSignal window. Never claim that an event was created or an action succeeded until the user confirms.";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,7 +139,8 @@ impl AssistantRuntime {
 
     pub fn ask(
         &self,
-        db: &Mutex<Connection>,
+        texts: &TextAccess,
+        authorized: impl Fn() -> bool,
         mail: &[StoredMailMessage],
         calendar: &dyn CalendarProvider,
         settings: &Settings,
@@ -165,7 +166,10 @@ impl AssistantRuntime {
         let provider = self.provider.lock().expect("chat provider").clone();
         let mut answered = false;
         for _ in 0..MAX_TOOL_ROUNDS {
-            let request = self.build_request(settings)?;
+            let request = self.build_request(settings, texts)?;
+            if !authorized() {
+                return Err(Error::msg("Sharing changed."));
+            }
             let response = match provider.complete(&request) {
                 Ok(response) => response,
                 Err(err) => {
@@ -177,6 +181,9 @@ impl AssistantRuntime {
                     return Err(err);
                 }
             };
+            if !authorized() {
+                return Err(Error::msg("Sharing changed."));
+            }
             answered = true;
             if response.tool_calls.is_empty() {
                 let reply = response
@@ -184,6 +191,9 @@ impl AssistantRuntime {
                     .unwrap_or_else(|| "I could not produce a reply.".into());
                 let safe_reply = redact_for_classifier("", &reply);
                 let mut session = self.session.lock().expect("assistant session");
+                if !authorized() {
+                    return Err(Error::msg("Sharing changed."));
+                }
                 session.history.push(ChatMessage::assistant(
                     Some(redact_for_classifier("", &reply)),
                     Vec::new(),
@@ -198,6 +208,9 @@ impl AssistantRuntime {
 
             {
                 let mut session = self.session.lock().expect("assistant session");
+                if !authorized() {
+                    return Err(Error::msg("Sharing changed."));
+                }
                 session.history.push(ChatMessage::assistant(
                     response
                         .content
@@ -210,7 +223,7 @@ impl AssistantRuntime {
             for call in &response.tool_calls {
                 let id = format!("act-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
                 let outcome =
-                    match execute_tool(&call.name, &call.arguments, db, mail, calendar, &id) {
+                    match execute_tool(&call.name, &call.arguments, texts, mail, calendar, &id) {
                         Ok(outcome) => outcome,
                         Err(err) => super::tools::ToolOutcome {
                             model_result: err.to_string(),
@@ -220,6 +233,9 @@ impl AssistantRuntime {
                     };
                 let redacted_result = redact_for_classifier("", &outcome.model_result);
                 let mut session = self.session.lock().expect("assistant session");
+                if !authorized() {
+                    return Err(Error::msg("Sharing changed."));
+                }
                 if let Some(pending) = outcome.pending {
                     session.pending.push(pending);
                     session.visible.push(VisibleMessage {
@@ -244,14 +260,21 @@ impl AssistantRuntime {
         ))
     }
 
-    fn build_request(&self, settings: &Settings) -> Result<ChatRequest> {
+    fn build_request(&self, settings: &Settings, texts: &TextAccess) -> Result<ChatRequest> {
         let session = self.session.lock().expect("assistant session");
         let mut messages = vec![ChatMessage::system(SYSTEM_PROMPT)];
         messages.extend(session.history.iter().cloned());
         Ok(ChatRequest {
             model: settings.chat_model.clone(),
             messages,
-            tools: tool_specs(),
+            tools: tool_specs()
+                .into_iter()
+                .filter(|t| match t.name.as_str() {
+                    "list_recent_sms" => texts.events.is_some(),
+                    "propose_sms_reply" => texts.target.is_some(),
+                    _ => true,
+                })
+                .collect(),
         })
     }
 
@@ -319,7 +342,7 @@ impl AssistantRuntime {
         Ok(created.event)
     }
 
-    pub fn pending_sms(&self, id: &str) -> Result<(String, String, String)> {
+    pub fn pending_sms(&self, id: &str) -> Result<(String, String, String, String)> {
         let session = self.session.lock().expect("assistant session");
         match session
             .pending
@@ -328,11 +351,13 @@ impl AssistantRuntime {
         {
             Some(PendingAction::SendSms {
                 conversation_id,
-                account_path,
+                handle,
+                selection,
                 text,
                 ..
             }) => Ok((
-                account_path.clone(),
+                handle.clone(),
+                selection.clone(),
                 conversation_id.clone(),
                 text.clone(),
             )),
@@ -343,6 +368,9 @@ impl AssistantRuntime {
 
     pub fn finish_sms(&self, id: &str, note: &str) -> Result<()> {
         self.dismiss(id)?;
+        self.record_send(note)
+    }
+    pub fn record_send(&self, note: &str) -> Result<()> {
         let mut session = self.session.lock().expect("assistant session");
         session.visible.push(VisibleMessage {
             role: "assistant".into(),

@@ -330,3 +330,18 @@ test('reports every connection state, and refuses requests unless ready', async 
   await show(`dialogText = ''`); await state('ready');
   await show(`view = 'broken'`); await state('layout_changed');
 });
+
+test('negotiated document rejects a stale context even when the same slot returns', async t => {
+  const { page, call, state, events } = await open(t);
+  await state('ready');
+  await page.evaluate(() => toPage({ activate: 'document' }));
+  const original = (await events('state')).at(-1);
+  assert.equal(original.epoch, 'document');
+  const params = { context: original.context, epoch: original.epoch, accountPath: original.accountPath, limit: 10 };
+  assert.ok((await call('conversations.list', params)).result);
+  for (const slot of [1, 0]) {
+    await page.evaluate(i => { history.pushState(null, '', '/web/u/' + i + '/conversations'); render(); }, slot);
+    await page.waitForFunction(i => fromPage.filter(m => m.event === 'state').at(-1).accountPath === '/web/u/' + i, slot);
+  }
+  assert.equal((await call('messages.list', { ...params, conversationId: '42' })).error.code, 'interrupted');
+});

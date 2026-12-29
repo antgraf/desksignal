@@ -1,5 +1,7 @@
 # DeskSignal Messages helper
 
+> Text messaging ships as an [optional native plugin](../docs/plugins/README.md). The base app skips text features. Plugin pairing is independent of Gmail and Calendar OAuth.
+
 Reads and sends SMS/RCS from a Windows desktop app by running the official Google Messages web client in its own WebView2 window. The phone needs nothing beyond Google Messages.
 
 ```
