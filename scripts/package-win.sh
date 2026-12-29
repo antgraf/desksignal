@@ -5,8 +5,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 export XWIN_CACHE_DIR="${XWIN_CACHE_DIR:-$root/.xwin-cache}"
-# The public zip uses advanced setup. Never embed a private pilot's Google client.
-unset DESKSIGNAL_GOOGLE_CLIENT_ID DESKSIGNAL_GOOGLE_CLIENT_SECRET
+# An unset ID selects the built-in pilot. The public zip uses advanced setup.
+export DESKSIGNAL_GOOGLE_CLIENT_ID=''
+unset DESKSIGNAL_GOOGLE_CLIENT_SECRET
 if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--with-messages" ) ]]; then
   echo "Usage: $0 [--with-messages]" >&2
   exit 2

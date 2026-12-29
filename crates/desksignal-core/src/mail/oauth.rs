@@ -20,7 +20,7 @@ pub(super) const API_MODE: &str = "gmail.api_mode";
 pub(super) fn install_api(
     secrets: &dyn SecretStore,
     email: &str,
-    client: &crate::OAuthClient,
+    client_id: &str,
     tokens: &crate::calendar::oauth::GoogleTokens,
     cloud: bool,
 ) -> Result<()> {
@@ -31,10 +31,7 @@ pub(super) fn install_api(
         .ok_or_else(|| Error::msg("Google did not grant offline access."))?;
     clear_mail_secrets(secrets)?;
     secrets.set(SECRET_EMAIL, email)?;
-    secrets.set(SECRET_CLIENT_ID, &client.client_id)?;
-    if !client.client_secret.is_empty() {
-        secrets.set(SECRET_CLIENT_SECRET, &client.client_secret)?;
-    }
+    secrets.set(SECRET_CLIENT_ID, client_id)?;
     secrets.set(API_MODE, if cloud { "cloud" } else { "local" })?;
     secrets.set(SECRET_ACCESS, &tokens.access_token)?;
     secrets.set(
@@ -227,7 +224,8 @@ impl OauthWizard {
         let client_id = secrets
             .get(SECRET_CLIENT_ID)?
             .ok_or_else(|| Error::msg("Gmail is not signed in."))?;
-        let client_secret = secrets.get(SECRET_CLIENT_SECRET)?.unwrap_or_default();
+        let client_secret =
+            crate::google_setup::service_secret(secrets, &client_id, SECRET_CLIENT_SECRET)?;
         let refresh = secrets
             .get(SECRET_REFRESH)?
             .ok_or_else(|| Error::msg("Gmail is not signed in."))?;

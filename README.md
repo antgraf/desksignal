@@ -12,7 +12,7 @@ DeskSignal works without text messaging. To add it, [install the separate Google
 
 The desktop app can also connect Google Calendar, create an event on the primary calendar, and raise a local reminder notification. Calendar tokens stay in the OS secret store.
 
-[Google pilot builds](docs/google-pilot.md) offer **Live controls → Connect Google** for Gmail and Calendar together or separately. Gmail uses the read-only API with local rules and code detection by default. Enable mail sharing during sign-in to use AI filtering and assistant mail tools. Advanced setup retains custom OAuth and IMAP app passwords. Builds without a pilot client use advanced setup. Tokens stay in the OS secret store. Message bodies are not logged.
+Local builds include the [Google pilot](docs/google-pilot.md) Desktop OAuth client ID by default. In **Live controls → Connect Google**, save the matching client secret once on this PC, then connect Gmail and Calendar together or separately. Windows Credential Manager stores the secret and tokens outside settings backups. Gmail uses the read-only API with local rules and code detection by default. Enable mail sharing during sign-in to use AI filtering and assistant mail tools. The [public release zip](docs/install.md#google-sign-in) uses advanced setup with custom OAuth or a Gmail IMAP app password. Message bodies are not logged.
 
 With sharing enabled, unmatched Gmail and SMS can be classified with TypeSafe Jev through Vercel AI Gateway. Codes and secrets are redacted first. The Gateway key stays in the OS secret store. If Jev is unavailable, DeskSignal uses rules only and queues the miss.
 

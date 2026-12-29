@@ -494,10 +494,7 @@ fn gmail_api_local_baseline_then_paginated_history() {
     runtime
         .install_api(
             email,
-            &crate::OAuthClient {
-                client_id: "desktop".into(),
-                client_secret: String::new(),
-            },
+            "desktop",
             &crate::calendar::oauth::GoogleTokens {
                 access_token: "fake".into(),
                 refresh_token: Some("offline".into()),

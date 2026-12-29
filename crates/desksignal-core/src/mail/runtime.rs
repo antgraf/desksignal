@@ -99,13 +99,13 @@ impl MailRuntime {
     pub(crate) fn install_api(
         &self,
         email: &str,
-        client: &crate::OAuthClient,
+        client_id: &str,
         tokens: &crate::calendar::oauth::GoogleTokens,
         cloud: bool,
     ) -> Result<()> {
         let _guard = self.connector.lock().expect("mail lock");
         self.ensure_signed_out()?;
-        super::oauth::install_api(self.secrets.as_ref(), email, client, tokens, cloud)?;
+        super::oauth::install_api(self.secrets.as_ref(), email, client_id, tokens, cloud)?;
         self.set_active(email.to_string(), 0);
         Ok(())
     }

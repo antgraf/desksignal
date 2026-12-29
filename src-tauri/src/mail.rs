@@ -1,6 +1,6 @@
 //! Gmail commands share one background synchronization path.
 
-use desksignal_core::{MailRule, MailRuleAction, MailSnapshot, Notifier};
+use desksignal_core::{google_setup, MailRule, MailRuleAction, MailSnapshot, Notifier};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::AppState;
@@ -16,7 +16,22 @@ async fn worker<T: Send + 'static>(
 
 #[tauri::command]
 pub fn google_configured() -> bool {
-    desksignal_core::google_setup::configured()
+    google_setup::configured()
+}
+
+#[tauri::command]
+pub fn google_has_client_secret(state: State<AppState>) -> Result<bool, String> {
+    google_setup::has_client_secret(state.secrets.as_ref()).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn google_save_client_secret(state: State<AppState>, secret: String) -> Result<(), String> {
+    google_setup::save_client_secret(state.secrets.as_ref(), &secret).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn google_clear_client_secret(state: State<AppState>) -> Result<(), String> {
+    google_setup::clear_client_secret(state.secrets.as_ref()).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -28,7 +43,8 @@ pub async fn connect_google(
 ) -> Result<String, String> {
     let handle = app.clone();
     worker(app, move |state| {
-        let report = desksignal_core::google_setup::connect(
+        let report = google_setup::connect(
+            state.secrets.as_ref(),
             &state.calendar,
             &state.mail,
             gmail,

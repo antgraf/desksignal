@@ -52,6 +52,17 @@ async function desktop(t, options = {}) {
             }] };
           case "plugin_data": return { events: [], rules: [] };
           case "google_configured": return !!options.pilot;
+          case "google_has_client_secret":
+            if (options.readError) {
+              options.readError = false;
+              throw new Error("Could not read the secret");
+            }
+            return options.savedSecret ?? true;
+          case "google_save_client_secret":
+            if (options.vaultError) throw new Error("Could not save the secret");
+            window.savedSecret = args.secret;
+            return;
+          case "google_clear_client_secret": window.savedSecret = null; return;
           case "connect_google": window.googleArgs = args; return "Gmail only";
           case "acknowledge_messages_risk":
             if (options.failAcknowledgment) throw new Error("Could not save acknowledgment");
@@ -110,6 +121,52 @@ test("pilot sends only selected services and defaults to local mail", async t =>
   await page.getByText("Gmail only").waitFor();
   assert.deepEqual(await page.evaluate(() => window.googleArgs), { gmail: true, events: false, cloudMail: false });
   assert.equal(await page.getByText("OAuth client ID").first().isVisible(), false);
+});
+
+test("Google secret is masked, saved separately, replaceable and removable", async t => {
+  const { page, click } = await desktop(t, { pilot: true, savedSecret: false });
+  const input = page.getByLabel("Google client secret", { exact: true });
+  const connect = page.getByRole("button", { name: "Continue with Google" });
+  assert.equal(await input.getAttribute("type"), "password");
+  assert.ok(await connect.isDisabled());
+  await input.fill("  ");
+  assert.ok(await page.getByRole("button", { name: "Save secret" }).isDisabled());
+  await input.fill(" desktop-test ");
+  await click("Save secret");
+  await page.getByText("Google client secret saved on this PC.").waitFor();
+  assert.equal(await page.evaluate(() => window.savedSecret), "desktop-test");
+  assert.ok(await connect.isEnabled());
+  await click("Manage secret");
+  assert.equal(await input.inputValue(), "");
+  await input.fill("replacement");
+  await click("Replace secret");
+  await click("Continue with Google");
+  await page.getByText("Gmail only").waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.savedSecret, window.patches, window.googleArgs]),
+    ["replacement", [], { gmail: true, events: true, cloudMail: false }]);
+  await click("Manage secret");
+  await click("Remove secret");
+  await page.getByRole("button", { name: "Save secret" }).waitFor();
+  assert.equal(await page.evaluate(() => window.savedSecret), null);
+  assert.ok(await connect.isDisabled());
+});
+
+test("failed Google secret save clears the field and keeps sign-in disabled", async t => {
+  const { page, click } = await desktop(t, { pilot: true, savedSecret: false, vaultError: true });
+  const input = page.getByLabel("Google client secret", { exact: true });
+  await input.fill("desktop-test");
+  await click("Save secret");
+  await page.getByText(/Could not save the secret/).waitFor();
+  assert.equal(await input.inputValue(), "");
+  assert.ok(await page.getByRole("button", { name: "Continue with Google" }).isDisabled());
+});
+
+test("a vault read error offers retry before editing a saved Google secret", async t => {
+  const { page, click } = await desktop(t, { pilot: true, readError: true });
+  await page.getByText(/Could not read the secret/).waitFor();
+  assert.equal(await page.getByLabel("Google client secret", { exact: true }).count(), 0);
+  await click("Retry secret check");
+  await page.getByText("Google client secret saved on this PC.").waitFor();
 });
 
 async function alpha(t, options) {

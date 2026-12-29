@@ -82,7 +82,7 @@ impl GoogleCalendar {
         save_oauth_client(self.secrets.as_ref(), id, secret)
     }
 
-    pub(crate) fn install_pilot(&self, client: &OAuthClient, tokens: &GoogleTokens) -> Result<()> {
+    pub(crate) fn install_pilot(&self, client_id: &str, tokens: &GoogleTokens) -> Result<()> {
         let mut session = self.session()?;
         if stored_refresh_token(self.secrets.as_ref())?.is_some() {
             return Err(Error::msg(
@@ -91,11 +91,7 @@ impl GoogleCalendar {
         }
         *session += 1;
         self.secrets.delete(super::oauth::SECRET_CLIENT_SECRET)?;
-        save_oauth_client(
-            self.secrets.as_ref(),
-            &client.client_id,
-            &client.client_secret,
-        )?;
+        save_oauth_client(self.secrets.as_ref(), client_id, "")?;
         store_tokens(self.secrets.as_ref(), tokens)
     }
 
@@ -132,9 +128,7 @@ impl GoogleCalendar {
             &redirect_uri,
             &state,
             &pkce.challenge,
-            if Some(client.client_id.as_str())
-                == option_env!("DESKSIGNAL_GOOGLE_CLIENT_ID").map(str::trim)
-            {
+            if client.client_id == crate::google_setup::client_id() {
                 crate::google_setup::EVENTS
             } else {
                 CALENDAR_SCOPE
