@@ -141,6 +141,12 @@
     gap: 10px;
   }
 
+  .card.warning {
+    background: var(--conflict);
+    color: var(--conflict-text);
+    border-color: var(--conflict-text);
+  }
+
   .state {
     font-size: 1.35rem;
     font-weight: 650;
