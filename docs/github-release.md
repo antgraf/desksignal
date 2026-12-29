@@ -33,6 +33,7 @@ Use a clean checkout with the Windows cross-build tools, including Cargo, cargo-
 git checkout <approved-sha>
 npm ci
 npm ci --prefix ui
+unset DESKSIGNAL_HELPER_EXE
 ./sms-web-helper/publish.sh
 ./scripts/package-win.sh
 ```
