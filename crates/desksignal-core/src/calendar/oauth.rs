@@ -334,7 +334,8 @@ pub fn load_oauth_client(secrets: &dyn SecretStore) -> Result<Option<OAuthClient
     let Some(client_id) = client_id.filter(|value| !value.trim().is_empty()) else {
         return Ok(None);
     };
-    let client_secret = secrets.get(SECRET_CLIENT_SECRET)?.unwrap_or_default();
+    let client_secret =
+        crate::google_setup::service_secret(secrets, &client_id, SECRET_CLIENT_SECRET)?;
     Ok(Some(OAuthClient {
         client_id,
         client_secret,
