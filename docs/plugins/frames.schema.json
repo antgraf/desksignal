@@ -317,6 +317,16 @@
           "minLength": 1,
           "maxLength": 256
         }
+      },
+      "if": {
+        "properties": {
+          "state": {
+            "const": "ready"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/target"
       }
     },
     "list": {
@@ -658,7 +668,12 @@
           "maxLength": 80,
           "pattern": "^[a-z][a-zA-Z0-9_.-]*$"
         }
-      }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/status"
+        }
+      ]
     },
     "warning": {
       "type": "object",
@@ -693,6 +708,25 @@
           "minLength": 1,
           "maxLength": 80,
           "pattern": "^[a-z][a-zA-Z0-9_.-]*$"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "session",
+        "accountId"
+      ],
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
         }
       }
     }

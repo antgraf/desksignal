@@ -6,7 +6,7 @@ These are tests for the implementing agent. Only the **structural** example chec
 pwsh -NoProfile -File docs/plugins/check-examples.ps1
 ```
 
-The script checks both manifests, every [transcript](examples/session.jsonl) envelope, operation payloads and representative negative mutations with Test-Json. Its expected output is `36 structural checks passed.` It does not implement negotiation, ordering, identity or platform security checks. Port the cases below into normal CI as part of implementation. Reference the [selection algorithm](protocol.md#2-compatibility-is-negotiated-by-feature) and [authority rules](integration.md#lifecycle-and-authority).
+The script checks both manifests, every [transcript](examples/session.jsonl) envelope, operation payloads and representative negative mutations with Test-Json. Its expected output is `40 structural checks passed.` It does not implement negotiation, ordering, identity or platform security checks. Port the cases below into normal CI as part of implementation. Reference the [selection algorithm](protocol.md#2-compatibility-is-negotiated-by-feature) and [authority rules](integration.md#lifecycle-and-authority).
 
 ## Test harness
 
@@ -42,7 +42,7 @@ Default host supports wire and the four known features at 1.0. Mutate the Google
 | L2 | Child symlink, junction, path traversal, missing file or invalid JSON alongside a healthy package | No launch of invalid target. One diagnostic each. No global warning or fallback. |
 | L3 | Crash repeatedly or fail to answer hello | Bounded attempts and delay schedule. No duplicate processes. Manual retry validates again. |
 | L4 | Stop during backoff, hello, read or send | No restart. EOF then bounded termination. No leaked profile lock. Unconfirmed sends resolve once as unknown. |
-| L5 | Signed out → pairing → ready → offline → ready with new session | Pairing reachable. Inbox and tools appear only when authorized. Old handles remain invalid. Reusing the retired session fails. |
+| L5 | Signed out → pairing → ready → offline → ready with new session | Pairing reachable. Inbox and tools appear only when authorized. Old handles remain invalid. Reusing the retired session fails. A stale control handle cannot sign out a replacement account. Switch after dispatch and verify the child refuses before clearing the profile. A delayed ready event during sign-out cannot restore access. |
 
 ### S · Messages adapter
 
@@ -60,7 +60,7 @@ Default host supports wire and the four known features at 1.0. Mutate the Google
 | D1 | Upgrade an old DB with SMS, rules and queued classifier misses twice | No data loss, duplicates or inferred owners. Hidden rows never appear in history, rule lists, counts, OTP, model requests or retry processing. Gmail retries still run. |
 | D2 | Same sender, thread and event ID on two providers | Scoped deduplication, rules and cache. A change to one cannot affect the other. |
 | D3 | Directly invoke disabled commands, hidden model aliases or an old proposal after disconnect | Local rejection even if UI or model bypasses feature discovery. No provider write. Gmail-only OTP remains functional. |
-| D4 | Withdraw sharing or lose authority mid-turn, during triage or queued retry | No further disclosure, notification, confirmation or cross-account history. Confirm with fake model requests and notification counts. No deadlock. |
+| D4 | Withdraw sharing or lose authority mid-turn, during triage or queued retry | No further disclosure, notification, confirmation or cross-account history. Confirm with fake model requests and notification counts. No deadlock. With the same connection, import a new model endpoint and then restore the original. Neither may receive queued data or chat context without fresh consent. |
 | D5 | Remove plugin and delete retained data | Local deletion works without running the plugin. No orphaned cache or queue data. Mail, Calendar and settings preserved. |
 
 ### U · Windows release gate

@@ -45,6 +45,10 @@ Assert-PluginPayload $lines[8].result messages
 Assert-PluginPayload $lines[9].params send
 Assert-PluginPayload $lines[10].result receipt
 Assert-PluginPayload $lines[11] state
+Assert-PluginPayload @{ session = 's1'; accountId = 'a1' } target
+Assert-PluginPayload @{ session = 's1' } target $false
+Assert-PluginPayload @{ event = 'state'; state = 'ready' } state $false
+Assert-PluginPayload @{ state = 'ready' } status $false
 Assert-PluginPayload $lines[13].result status
 
 Assert-PluginExample @{ id = 1; result = @{}; error = @{code = 'invalid'} } $frames $false

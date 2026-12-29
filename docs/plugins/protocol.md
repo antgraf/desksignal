@@ -83,7 +83,8 @@ Validate the [frame schema](frames.schema.json) root first. Then validate agains
 | Core | `hello` | `hello` → `helloReply` | Once, first |
 | Core | `status` | `{}` → `status` | Anytime after hello |
 | Core | `state`, `warning`, `fatal` | `state` plus `status` constraints, `warning`, `fatal` | Events after hello. Fatal ends this generation. |
-| `connection.ui` | `show`, `hide`, `sign_out` | `{}` → `{}` | User-driven. Sign-out invalidates the session before dispatch. Recheck status after completion. |
+| `connection.ui` | `show`, `hide` | `{}` → `{}` | User-driven window controls. |
+| `connection.ui` | `sign_out` | `target` → `{}` | Ready only. Child must check both identities against its active context immediately before clearing the profile and serialize against account changes. Refuse mismatch with `interrupted`. Confirm only after clearing. |
 | `threads.read` | `conversations.list` | `list` → `conversations` | Ready. Newest activity first. |
 | `threads.read` | `messages.list` | `read` → `messages` | Ready. Latest loaded records, oldest first. Opening may mark read. |
 | `threads.reply` | `send` | `send` → `receipt` | Requires `threads.read` 1.x and ready. Existing verified thread only. |
