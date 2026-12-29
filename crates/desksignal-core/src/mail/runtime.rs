@@ -418,14 +418,14 @@ impl MailRuntime {
 
     /// Recent inbox rows for the assistant. Cached mail stays hidden after disconnect.
     pub fn assistant_mail(&self, db: &Connection, limit: u32) -> Result<Vec<StoredMailMessage>> {
-        let snapshot = self.snapshot(db)?;
-        if snapshot.connected
-            && self.secrets.get(super::oauth::API_MODE)?.as_deref() != Some("local")
-        {
-            Ok(snapshot.messages.into_iter().take(limit as usize).collect())
-        } else {
-            Ok(Vec::new())
+        let session = self.session.lock().expect("session lock");
+        let Some((email, validity)) = &session.active else {
+            return Ok(Vec::new());
+        };
+        if *validity == 0 && self.secrets.get(super::oauth::API_MODE)?.as_deref() != Some("cloud") {
+            return Ok(Vec::new());
         }
+        list_mail_messages(db, email, *validity, limit.min(40))
     }
 
     fn has_credentials(&self) -> Result<bool> {

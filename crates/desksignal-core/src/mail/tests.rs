@@ -522,6 +522,10 @@ fn gmail_api_local_baseline_then_paginated_history() {
     assert_eq!(runtime.snapshot(&conn).unwrap().messages.len(), 2);
     assert!(runtime.assistant_mail(&conn, 10).unwrap().is_empty());
     assert_eq!(runtime.filter().status(&conn).unwrap().queued, 0);
+    secrets.set(super::oauth::API_MODE, "cloud").unwrap();
+    assert_eq!(runtime.assistant_mail(&conn, 10).unwrap().len(), 2);
+    secrets.delete(super::oauth::API_MODE).unwrap();
+    assert!(runtime.assistant_mail(&conn, 10).unwrap().is_empty());
     runtime.disconnect().unwrap();
     assert!(secrets.get(super::oauth::API_MODE).unwrap().is_none());
 }

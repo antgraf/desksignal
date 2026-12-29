@@ -1,7 +1,7 @@
 //! Gmail commands share one background synchronization path.
 
 use desksignal_core::{MailRule, MailRuleAction, MailSnapshot, Notifier};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::AppState;
 
@@ -114,7 +114,11 @@ pub async fn mail_refresh(app: AppHandle) -> Result<MailSnapshot, String> {
 
 #[tauri::command]
 pub async fn mail_disconnect(app: AppHandle) -> Result<(), String> {
-    worker(app, |state| {
+    worker(app.clone(), move |state| {
+        // Serialize against the whole assistant turn, including tool rounds.
+        let _guard = crate::settings::lock_configuration(state)?;
+        state.assistant.clear();
+        let _ = app.emit("assistant-cleared", ());
         state.mail.disconnect().map_err(|err| err.to_string())
     })
     .await

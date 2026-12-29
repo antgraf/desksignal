@@ -218,6 +218,7 @@ export function MailView({ onStatus }: { onStatus: (saved: boolean) => void }) {
                 {mail.connected ? "Refresh mail" : "Retry saved sign-in"}
               </button>
             ) : null}
+            <span className="muted">Disconnecting clears the current assistant chat and pending actions.</span>
             <button type="button" className="secondary" disabled={busy} onClick={() => void disconnect()}>
               {mail.waitingForGoogle ? "Cancel sign-in" : "Disconnect Gmail"}
             </button>

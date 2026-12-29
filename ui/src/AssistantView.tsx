@@ -73,7 +73,13 @@ export function AssistantView({ compact = false }: { compact?: boolean }) {
       setKey("");
       refresh();
     });
-    return () => { void stop.then(unlisten => unlisten()); };
+    const stopClear = listen("assistant-cleared", () => {
+      void invoke<AssistantSnapshot>("assistant_snapshot").then(setSnapshot).catch(err => setError(String(err)));
+    });
+    return () => {
+      void stop.then(unlisten => unlisten());
+      void stopClear.then(unlisten => unlisten());
+    };
   }, []);
 
   async function run(action: () => Promise<void>) {
