@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "id": "google.messages",
+  "name": "Google Messages",
+  "release": "0.1.0",
+  "entry": "desksignal-messages.exe",
+  "wire": [
+    {
+      "major": 1,
+      "minMinor": 0,
+      "maxMinor": 0
+    }
+  ],
+  "capabilities": {
+    "connection.ui": {
+      "required": true,
+      "versions": [
+        {
+          "major": 1,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ]
+    },
+    "threads.read": {
+      "required": true,
+      "versions": [
+        {
+          "major": 1,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ]
+    },
+    "threads.reply": {
+      "required": false,
+      "versions": [
+        {
+          "major": 1,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ]
+    },
+    "inbox.receive": {
+      "required": false,
+      "versions": [
+        {
+          "major": 1,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ]
+    }
+  }
+}

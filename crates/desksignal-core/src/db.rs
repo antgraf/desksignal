@@ -153,13 +153,42 @@ pub fn open_database(path: &Path) -> Result<Connection> {
         )?;
     }
     // Builds that already recorded schema 4 may still lack the queue cache key.
-    add_column(&conn, "classifier_queue", "cache_key", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(
+        &conn,
+        "classifier_queue",
+        "cache_key",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    conn.execute_batch(include_str!("plugins/storage.sql"))?;
     Ok(conn)
+}
+
+// This acknowledgment belongs to the local profile, outside transferable preferences.
+pub fn messages_risk_acknowledged(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key = 'messages_risk_acknowledged' AND value = 'true')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn acknowledge_messages_risk(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('messages_risk_acknowledged', 'true')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [],
+    )?;
+    Ok(())
 }
 
 fn migrate_v4(conn: &Connection) -> Result<()> {
     add_column(conn, "sms_events", "otp", "TEXT")?;
-    add_column(conn, "sms_events", "action", "TEXT NOT NULL DEFAULT 'notify'")?;
+    add_column(
+        conn,
+        "sms_events",
+        "action",
+        "TEXT NOT NULL DEFAULT 'notify'",
+    )?;
     add_column(conn, "sms_events", "classified_action", "TEXT")?;
     add_column(conn, "sms_events", "filter_source", "TEXT")?;
     add_column(conn, "inbox_messages", "classified_action", "TEXT")?;
@@ -185,7 +214,12 @@ fn migrate_v4(conn: &Connection) -> Result<()> {
             UNIQUE(channel, message_key)
         );",
     )?;
-    add_column(conn, "classifier_queue", "cache_key", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(
+        conn,
+        "classifier_queue",
+        "cache_key",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
     Ok(())
 }
 
@@ -195,7 +229,10 @@ fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Resul
         .query_map([], |row| row.get(1))?
         .collect::<std::result::Result<_, _>>()?;
     if !names.iter().any(|name| name == column) {
-        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"), [])?;
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"),
+            [],
+        )?;
     }
     Ok(())
 }
@@ -203,6 +240,21 @@ fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_risk_acknowledgment_survives_migration_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desksignal.db");
+        let conn = open_database(&path).unwrap();
+        assert!(!messages_risk_acknowledged(&conn).unwrap());
+        acknowledge_messages_risk(&conn).unwrap();
+        crate::SettingsManager::open(dir.path(), &conn).unwrap();
+        drop(conn);
+        let conn = open_database(&path).unwrap();
+        assert!(messages_risk_acknowledged(&conn).unwrap());
+        acknowledge_messages_risk(&conn).unwrap();
+        assert!(messages_risk_acknowledged(&conn).unwrap());
+    }
 
     #[test]
     fn creates_schema_and_records_version() {

@@ -5,7 +5,7 @@ This build classifies Gmail and SMS that miss a one-click rule. Gmail, Google Ca
 ## Before you start
 
 - Windows 10 or 11, 64-bit.
-- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder.
+- [Install the separate Messages plugin](plugins/README.md) only for text tests. Skip those checks for a base-only build.
 - The programs are not code-signed. If Windows says the PC is protected, choose **More info**, then **Run anyway**.
 - A Vercel AI Gateway key is optional for the first pass. Without a key, DeskSignal uses rules only and queues misses.
 - Do not put the Gateway key, Gmail secrets, or message bodies in the repository.
@@ -28,6 +28,8 @@ In **Settings**, leave **Cloud Jev** selected. Choose **Save settings** after ch
 5. Without a Gateway key, unmatched mail stays on the previous rules (`otp` or `notify`) and **Jev filtering** shows a queued count.
 
 ## SMS
+
+Enable filtering for the active provider under **Connections** after configuring Jev.
 
 1. Sign in to Google Messages as in the M2 notes.
 2. Receive a text that is not a code. **Pass:** Incoming shows an action such as `notify` or `silence`.

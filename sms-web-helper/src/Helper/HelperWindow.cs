@@ -17,6 +17,9 @@ internal sealed class HelperWindow : Form
     private static readonly TimeSpan MinReloadInterval = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan NetworkRetryInterval = TimeSpan.FromSeconds(30);
 
+    private PluginSession? Plugin => _channel?.Plugin;
+    private bool _clearing;
+    private bool _resumeAfterStatus;
     private readonly StdioChannel? _channel;
     private readonly string _profileFolder;
     private readonly bool _devTools;
@@ -151,13 +154,20 @@ internal sealed class HelperWindow : Form
 
     private void OnNewDocument()
     {
+        Plugin?.Reset();
         _broker.Interrupt();
         SetState(NavigationPolicy.IsSignIn(_view.CoreWebView2.Source) ? "signed_out" : "loading");
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
-        if (e.IsSuccess) { _networkFailedAt = null; return; }
+        if (e.IsSuccess)
+        {
+            _networkFailedAt = null;
+            if (Plugin is { } plugin && NavigationPolicy.IsMessages(_view.CoreWebView2.Source))
+                _view.CoreWebView2.PostWebMessageAsJson(new JsonObject { ["activate"] = plugin.BeginDocument() }.ToJsonString());
+            return;
+        }
         // Cancelled navigations are ours or were replaced by a newer one. An error during sign-in stays on screen.
         if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled || NavigationPolicy.IsSignIn(_view.CoreWebView2.Source)) return;
         _networkFailedAt = Stopwatch.GetTimestamp();
@@ -167,6 +177,7 @@ internal sealed class HelperWindow : Form
     private async void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         if (!NavigationPolicy.IsMessages(e.Source) || JsonNode.Parse(e.WebMessageAsJson) is not JsonObject message) return;
+        if (_clearing || _resumeAfterStatus || (Plugin is { } plugin && !plugin.Observe(message, _view.CoreWebView2.Source, _broker.Interrupt))) return;
         if (message.ContainsKey("id")) { _broker.OnPageReply(message); return; }
         switch ((string?)message["event"])
         {
@@ -274,10 +285,20 @@ internal sealed class HelperWindow : Form
     {
         try
         {
+            if (Plugin is { } plugin && !plugin.Prepare(id, method, parameters, _view.CoreWebView2?.Source))
+            {
+                Emit(Replies.Error(id, "interrupted", "Unavailable operation or changed account."));
+                return;
+            }
             switch (method)
             {
                 case "status":
                     Emit(Replies.Result(id, new JsonObject { ["state"] = _state, ["version"] = Application.ProductVersion.Split('+')[0] }));
+                    if (_resumeAfterStatus)
+                    {
+                        _resumeAfterStatus = false;
+                        _view.CoreWebView2?.Navigate(NavigationPolicy.StartUrl);
+                    }
                     break;
                 case "show":
                     Present();
@@ -289,8 +310,17 @@ internal sealed class HelperWindow : Form
                     break;
                 case "sign_out" when _view.CoreWebView2 is { } core:
                     _broker.Interrupt();
-                    await core.Profile.ClearBrowsingDataAsync();
-                    core.Navigate(NavigationPolicy.StartUrl);
+                    if (Plugin is not null)
+                    {
+                        _clearing = true;
+                        Plugin.Reset();
+                        SetState("loading");
+                    }
+                    try { await core.Profile.ClearBrowsingDataAsync(); }
+                    finally { _clearing = false; }
+                    if (Plugin is not null) SetState("signed_out");
+                    if (Plugin is null) core.Navigate(NavigationPolicy.StartUrl);
+                    else _resumeAfterStatus = true;
                     Emit(Replies.Result(id, []));
                     break;
                 case not null when RequestBroker.Handles(method) && _state == "ready":
@@ -366,7 +396,7 @@ internal sealed class HelperWindow : Form
 
     private void SetState(string state)
     {
-        if (state == _state) return;
+        if (state == _state && Plugin is null) return;
         _state = state;
         UpdateTitle();
         Emit(new JsonObject { ["event"] = "state", ["state"] = state });
@@ -374,7 +404,11 @@ internal sealed class HelperWindow : Form
 
     private void UpdateTitle() => Text = $"DeskSignal Messages - {_state.Replace('_', ' ')}";
 
-    private void Emit(JsonObject message) => _channel?.Write(message);
+    private void Emit(JsonObject message)
+    {
+        if (Plugin is null) _channel?.Write(message);
+        else if (Plugin.Encode(message) is { } frame) _channel!.Write(frame);
+    }
 
     private Point OnScreen()
     {

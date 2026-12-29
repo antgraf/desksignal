@@ -1,8 +1,10 @@
 # Google pilot for Windows
 
+> Text messaging ships as an [optional native plugin](plugins/README.md). The base app skips text features. Plugin pairing is independent of Gmail and Calendar OAuth.
+
 ## Connect on this PC
 
-1. Run `.\run.bat` or open DeskSignal. Standard builds include the pilot's public Desktop OAuth client ID. You don't need build environment variables.
+1. Run `.\run.bat` or open a pilot build of DeskSignal. Local builds include the pilot's public Desktop OAuth client ID by default. The [public release zip](github-release.md) uses advanced setup.
 2. In **Live controls → Connect Google**, paste the matching **Google client secret** and choose **Save secret**. Use only the `client_secret` value for that Desktop app. Keep the full JSON file, your Google password and web server credentials out of this field.
 3. Select Gmail, Calendar or both. Choose **Continue with Google** and confirm the account and permissions in the browser. Check the authorization report and the connection status for each service. Allow time for the initial inbox load.
 

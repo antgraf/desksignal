@@ -74,13 +74,6 @@ impl Change {
 
         let (settings, mut valid) = Settings::decode(fields, true, warnings)?;
         change.settings = settings;
-        if !change.settings.helper_path.is_empty()
-            && change.settings.helper_path != current.helper_path
-        {
-            change.settings.helper_path = current.helper_path.clone();
-            valid -= 1;
-            warnings.push("Skipped a different helper executable. Set its path manually.".into());
-        }
 
         if let Some(section) = file.get("secrets") {
             if let Some(keys) = section.as_object() {

@@ -10,6 +10,7 @@
     <ProjectReference Include="../../src/Client/Client.csproj" />
     <ProjectReference Include="../FakeHelper/FakeHelper.csproj" />
     <!-- The helper itself targets Windows; these parts of it do not depend on it. -->
-    <Compile Include="../../src/Helper/NavigationPolicy.cs;../../src/Helper/RequestBroker.cs;../../src/Helper/StdioChannel.cs" LinkBase="Helper" />
+    <None Include="../../../docs/plugins/examples/session.jsonl;../../plugin.json" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../src/Helper/NavigationPolicy.cs;../../src/Helper/RequestBroker.cs;../../src/Helper/StdioChannel.cs;../../src/Helper/PluginSession.cs" LinkBase="Helper" />
   </ItemGroup>
 </Project>

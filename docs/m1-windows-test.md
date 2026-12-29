@@ -1,3 +1,5 @@
+> Historical M1 guide. For current installation see [Plugins](plugins/README.md).
+
 # DeskSignal M1 — Windows test
 
 This build is the tray skeleton. It starts `desksignal-messages.exe` and shows the helper state. It does not yet open the Google Messages sign-in window, list texts, or send them.

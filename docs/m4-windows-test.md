@@ -5,7 +5,7 @@ This build creates Google Calendar events and local reminders. SMS from the prev
 ## Before you start
 
 - Windows 10 or 11, 64-bit.
-- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder.
+- [Install the separate Messages plugin](plugins/README.md) only for text tests. Skip those checks for a base-only build.
 - The programs are not code-signed. If Windows says the PC is protected, choose **More info**, then **Run anyway**.
 - In the Calendar section, follow the setup links:
   - [Create or pick a Google Cloud project](https://console.cloud.google.com/projectcreate)

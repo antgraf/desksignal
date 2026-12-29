@@ -10,7 +10,7 @@ use super::local::LocalClassifier;
 use super::redact::{redact_for_classifier, redact_text};
 use super::sms::{matching_sms_rule, SmsRule};
 use super::store::{
-    cache_key, delete_queued, enqueue_miss, list_queue, lookup_cache, queue_len, set_mail_action,
+    cache_key, delete_queued, enqueue_miss, list_mail_queue, lookup_cache, set_mail_action,
     set_sms_action, store_cache,
 };
 use crate::error::Result;
@@ -204,8 +204,21 @@ impl FilterEngine {
         }
     }
 
+    pub fn evaluate_plugin(
+        &self,
+        sender: &str,
+        body: &str,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<String> {
+        if self.backend() == "local" {
+            return Err(crate::Error::msg("Local classifier unavailable"));
+        }
+        let state = json!({"channel":"sms","from":redact_text(sender),"subject":"","text":redact_for_classifier("",body)});
+        Ok(apply_thresholds(&self.evaluator.evaluate_authorized(&state, allowed)?).into())
+    }
+
     pub fn retry_queue(&self, db: &Mutex<Connection>) -> Result<u32> {
-        let pending = list_queue(&*db.lock().expect("database lock"), 20)?;
+        let pending = list_mail_queue(&*db.lock().expect("database lock"), 20, "mail")?;
         let mut done = 0;
         for item in pending {
             // A previously opted-in Gmail session may have left queued work.
@@ -253,7 +266,11 @@ impl FilterEngine {
     pub fn status(&self, db: &Connection) -> Result<FilterStatus> {
         let backend = self.backend();
         let has_key = has_gateway_key(self.secrets.as_ref())?;
-        let queued = queue_len(db)?;
+        let queued: u32 = db.query_row(
+            "SELECT count(*) FROM classifier_queue WHERE channel='mail'",
+            [],
+            |r| r.get(0),
+        )?;
         let detail = if backend == "local" {
             Some(
                 "The local classifier is not installed. Rule-misses stay on rules and are queued."

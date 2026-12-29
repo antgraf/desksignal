@@ -59,7 +59,7 @@ export function FilterView() {
     <section className="card">
       <h2>Jev filtering</h2>
       <p className="muted">
-        One-click rules run first. Messages that miss a rule are classified with TypeSafe Jev through
+        One-click rules run first. Messages enabled for AI filtering that miss a rule are classified with TypeSafe Jev through
         Vercel AI Gateway. Codes and secrets are removed before anything is sent. The Gateway key stays
         in the OS secret store.
       </p>

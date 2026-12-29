@@ -44,6 +44,18 @@ fn mail_with_otp() -> StoredMailMessage {
     }
 }
 
+fn texts(db: &Mutex<Connection>) -> crate::TextAccess {
+    crate::TextAccess {
+        events: Some(crate::list_sms_events(&db.lock().unwrap(), 40).unwrap()),
+        target: Some((
+            "connection".into(),
+            "c1".into(),
+            "Alex".into(),
+            "key".into(),
+        )),
+    }
+}
+
 fn insert_sms(db: &Mutex<Connection>, text: &str) {
     let conn = db.lock().unwrap();
     record_sms_event(
@@ -126,7 +138,8 @@ fn user_text_is_redacted_before_the_provider() {
     let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
     runtime
         .ask(
-            &db,
+            &texts(&db),
+            || true,
             &[],
             &MemoryCalendar::new(),
             &settings(),
@@ -150,7 +163,8 @@ fn list_mail_and_sms_use_stored_data_without_codes() {
     let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
     let snapshot = runtime
         .ask(
-            &db,
+            &texts(&db),
+            || true,
             &[mail_with_otp()],
             &MemoryCalendar::new(),
             &settings(),
@@ -179,7 +193,8 @@ fn surface_otp_stays_local() {
     let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
     let snapshot = runtime
         .ask(
-            &db,
+            &texts(&db),
+            || true,
             &[],
             &MemoryCalendar::new(),
             &settings(),
@@ -202,7 +217,8 @@ fn failed_turn_does_not_duplicate_on_retry() {
     let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
     let err = runtime
         .ask(
-            &db,
+            &texts(&db),
+            || true,
             &[],
             &MemoryCalendar::new(),
             &settings(),
@@ -213,7 +229,8 @@ fn failed_turn_does_not_duplicate_on_retry() {
     assert!(runtime.snapshot(&settings()).unwrap().messages.is_empty());
     let snapshot = runtime
         .ask(
-            &db,
+            &texts(&db),
+            || true,
             &[],
             &MemoryCalendar::new(),
             &settings(),
@@ -243,7 +260,14 @@ fn create_event_waits_for_confirmation() {
     ]));
     let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
     let snapshot = runtime
-        .ask(&db, &[], &calendar, &settings(), "Book the dentist")
+        .ask(
+            &texts(&db),
+            || true,
+            &[],
+            &calendar,
+            &settings(),
+            "Book the dentist",
+        )
         .unwrap();
     assert_eq!(calendar.list_upcoming(10).unwrap().len(), 0);
     assert_eq!(snapshot.pending.len(), 1);
@@ -266,17 +290,14 @@ fn sms_reply_is_not_sent_until_confirmed() {
     let (_dir, db) = db();
     insert_sms(&db, "Are you free later?");
     let fake = Arc::new(FakeChatProvider::scripted(vec![
-        FakeChatProvider::tool(
-            "1",
-            "propose_sms_reply",
-            r#"{"conversationId":"c1","text":"Yes, after 4."}"#,
-        ),
+        FakeChatProvider::tool("1", "propose_sms_reply", r#"{"text":"Yes, after 4."}"#),
         FakeChatProvider::text("Confirm the reply before it is sent."),
     ]));
     let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake);
     let snapshot = runtime
         .ask(
-            &db,
+            &texts(&db),
+            || true,
             &[],
             &MemoryCalendar::new(),
             &settings(),
@@ -296,7 +317,7 @@ fn sms_reply_is_not_sent_until_confirmed() {
         }
         other => panic!("unexpected pending action {other:?}"),
     };
-    let (_account, conversation, text) = runtime.pending_sms(&id).unwrap();
+    let (_account, _key, conversation, text) = runtime.pending_sms(&id).unwrap();
     assert_eq!(conversation, "c1");
     assert_eq!(text, "Yes, after 4.");
     runtime.finish_sms(&id, "Send status: sent.").unwrap();
@@ -321,7 +342,14 @@ fn list_calendar_events_reads_the_provider() {
     ]));
     let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
     runtime
-        .ask(&db, &[], &calendar, &settings(), "What is on my calendar?")
+        .ask(
+            &texts(&db),
+            || true,
+            &[],
+            &calendar,
+            &settings(),
+            "What is on my calendar?",
+        )
         .unwrap();
     assert!(fake.recorded_json().contains("Standup"));
 }
@@ -341,7 +369,8 @@ fn surface_otp_compares_mail_and_sms_times() {
     let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
     let snapshot = runtime
         .ask(
-            &db,
+            &texts(&db),
+            || true,
             &[mail],
             &MemoryCalendar::new(),
             &settings(),
@@ -368,4 +397,30 @@ fn completions_url_accepts_cloud_and_ollama_bases() {
         completions_url("https://chat.example/v1/chat/completions").unwrap(),
         "https://chat.example/v1/chat/completions"
     );
+}
+
+#[test]
+fn missing_plugin_hides_and_refuses_text_tools() {
+    let fake = Arc::new(FakeChatProvider::scripted(vec![
+        FakeChatProvider::tool("1", "list_recent_sms", "{}"),
+        FakeChatProvider::tool("2", "send_sms", r#"{"text":"Hi"}"#),
+        FakeChatProvider::tool("3", "copy_otp", "{}"),
+        FakeChatProvider::text("Done"),
+    ]));
+    let runtime = AssistantRuntime::with_provider(Arc::new(MemoryPorts::default()), fake.clone());
+    let snap = runtime
+        .ask(
+            &crate::TextAccess::default(),
+            || true,
+            &[mail_with_otp()],
+            &MemoryCalendar::new(),
+            &settings(),
+            "check",
+        )
+        .unwrap();
+    assert!(snap.pending.is_empty());
+    assert_eq!(snap.surfaced_otp.unwrap().source, "mail");
+    for request in fake.requests.lock().unwrap().iter() {
+        assert!(request.tools.iter().all(|tool| !tool.name.contains("sms")));
+    }
 }

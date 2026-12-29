@@ -31,6 +31,7 @@ async function desktop(t, options = {}) {
     window.retries = [];
     window.helperState = "ready";
     window.accountPath = "/web/u/0";
+    window.riskAcknowledged = options.riskAcknowledged !== false;
     window.__TAURI_INTERNALS__ = {
       transformCallback() { return 1; },
       async invoke(command, args) {
@@ -43,8 +44,13 @@ async function desktop(t, options = {}) {
           case "save_app_settings": window.patches.push(args.changes); return Object.assign(settings, args.changes);
           case "get_theme": return settings.theme;
           case "get_snapshot":
-            return { helper: { state: window.helperState }, settings, schema: options.schema, events: [],
-              smsStorageWarning: options.warning };
+            return { messagesRiskAcknowledged: window.riskAcknowledged, pluginsRevision: 1, settings, schema: options.schema, plugins: options.absent ? [] : [{
+              name: "Google Messages", id: "google.messages", phase: "connected", state: window.helperState,
+              connectionHandle: window.helperState === "ready" ? window.accountPath : null, controlHandle: "control",
+              features: window.helperState === "ready" ? ["threads.read", ...(options.readOnly ? [] : ["threads.reply","inbox.receive"]), "connection.ui"] : ["connection.ui"],
+              issue: options.warning, chat: false, filtering: false
+            }] };
+          case "plugin_data": return { events: [], rules: [] };
           case "google_configured": return !!options.pilot;
           case "google_has_client_secret":
             if (options.readError) {
@@ -58,6 +64,10 @@ async function desktop(t, options = {}) {
             return;
           case "google_clear_client_secret": window.savedSecret = null; return;
           case "connect_google": window.googleArgs = args; return "Gmail only";
+          case "acknowledge_messages_risk":
+            if (options.failAcknowledgment) throw new Error("Could not save acknowledgment");
+            window.riskAcknowledged = true;
+            return;
           case "mail_snapshot": return {};
           case "sms_list_rules": return [];
           case "filter_status": return { backend: "local", queued: 0 };
@@ -74,20 +84,20 @@ async function desktop(t, options = {}) {
           case "retry_calendar_reminder":
             window.retries.push(args);
             return;
-          case "sign_out_messages": window.helperState = "signed_out"; return;
+          case "plugin_control": window.helperState = "signed_out"; return;
           case "refresh_status": return { state: window.helperState };
           case "list_conversations":
             return ["Alpha", "Beta"].map((name, i) => ({
               conversationId: String(i + 1), name, accountPath: window.accountPath,
             }));
           case "list_messages":
-            if (args.accountPath !== window.accountPath) throw new Error("Account changed");
+            if (args.handle !== window.accountPath) throw new Error("Account changed");
             if (args.conversationId === "2") {
               if (options.rejectBeta) throw new Error("Beta timeout");
               if (options.delayBeta) await new Promise(resolve => { window.releaseBeta = resolve; });
-              return [{ messageId: "b", text: "Beta only" }];
+              return {selection:"b", messages:[{ messageId: "b", text: "Beta only" }]};
             }
-            return [{ messageId: "a", text: "Alpha only" }];
+            return {selection:"a", messages:[{ messageId: "a", text: "Alpha only" }]};
           case "send_reply":
             window.sends.push(args);
             if (options.delaySend) await new Promise(resolve => { window.releaseSend = resolve; });
@@ -191,8 +201,8 @@ test("an unconfirmed draft and warning never follow a successful switch", async 
   await click("Send reply");
   await page.getByText("Send status: sent.").waitFor();
   assert.deepEqual(await sends(), [
-    { accountPath: "/web/u/0", conversationId: "1", text: "Alpha draft" },
-    { accountPath: "/web/u/0", conversationId: "2", text: "Beta reply" },
+    { handle: "/web/u/0", selection:"a", conversationId: "1", text: "Alpha draft" },
+    { handle: "/web/u/0", selection:"b", conversationId: "2", text: "Beta reply" },
   ]);
 });
 
@@ -218,7 +228,7 @@ test("a delayed read cannot restore a conversation after session loss", async t 
   await page.evaluate(() => window.releaseBeta());
   await page.locator("button:enabled", { hasText: "Refresh status" }).waitFor();
   assert.equal(await page.getByText("Beta only").count(), 0);
-  assert.equal(await reply.inputValue(), "");
+  assert.equal(await reply.count(), 0);
 });
 
 test("a refreshed list from another account invalidates the draft even for the same ID", async t => {
@@ -238,9 +248,31 @@ test("session loss during send preserves only the uncertainty warning", async t 
   await page.getByText("Stopped", { exact: true }).waitFor();
   await page.evaluate(() => window.releaseSend());
   await page.getByText(/Not confirmed/).waitFor();
-  assert.equal(await reply.inputValue(), "");
+  assert.equal(await reply.count(), 0);
   assert.equal(await page.getByText("Alpha only").count(), 0);
   assert.equal((await sends()).length, 1);
+});
+
+test("first run shows the Google Messages account-risk warning until it is acknowledged", async t => {
+  const { page, click } = await desktop(t, { riskAcknowledged: false });
+  await page.getByRole("heading", { name: "Google Messages account risk" }).waitFor();
+  await page.getByText(/Terms of Service and can put the Google account at risk/).waitFor();
+  await page.getByText(/sends a text only when you choose/).waitFor();
+  const notifications = page.getByLabel("Notifications", { exact: true });
+  await notifications.uncheck();
+  await click("I understand the account risk");
+  await page.getByRole("heading", { name: "Google Messages account risk" }).waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.riskAcknowledged), true);
+  assert.equal(await notifications.isChecked(), false);
+  assert.deepEqual(await page.evaluate(() => window.patches), []);
+  await page.getByText(/Sends stay under your control/).waitFor();
+});
+
+test("the account-risk warning remains if the acknowledgment cannot be saved", async t => {
+  const { page, click } = await desktop(t, { riskAcknowledged: false, failAcknowledgment: true });
+  await click("I understand the account risk");
+  await page.getByText(/Could not save acknowledgment/).waitFor();
+  assert.ok(await page.getByRole("button", { name: "I understand the account risk" }).isEnabled());
 });
 
 test("incoming storage failures are visible in the desktop", async t => {
@@ -421,4 +453,27 @@ test("preview preserves reading order, counts and per-recipient drafts without s
   await preview.locator('[data-item-id="maya"]').click();
   assert.equal(await draft.inputValue(), "Would 15:30 work instead?");
   assert.deepEqual(await sends(), []);
+});
+
+test("base installation has no text navigation, search results or live controls", async t => {
+  const {page,click} = await desktop(t, { absent: true, workspace: true, riskAcknowledged: false });
+  const preview = page.getByRole("dialog");
+  await preview.waitFor();
+  assert.equal(await preview.getByText("Texts", {exact:true}).count(), 0);
+  assert.equal(await preview.getByText("Maya Chen").count(), 0);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("Maya");
+  assert.equal(await preview.getByText("Maya Chen").count(), 0);
+  await page.keyboard.press("Escape");
+  await click("Live controls");
+  assert.equal(await page.getByText(/Google Messages account risk|Messages helper|SMS rules|List conversations|Open Google Messages|Helper path/).count(), 0);
+});
+
+test("a read-only provider never exposes a composer or incoming rules", async t => {
+  const {page,click,reply} = await desktop(t, {readOnly:true});
+  await click("List conversations");
+  await click("Alpha");
+  await page.getByText("Alpha only").waitFor();
+  assert.equal(await reply.count(), 0);
+  assert.equal(await page.getByText("SMS rules").count(), 0);
 });

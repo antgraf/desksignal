@@ -41,6 +41,7 @@ fn apply(state: &AppState, action: Action<'_>) -> Result<Report, String> {
         Action::Reset => Ok(Change::preferences(Settings::default())),
     }
     .map_err(|e| e.to_string())?;
+    state.invalidate_sharing();
     let (settings, warnings) = change
         .apply(&mut manager, store, &state.autostart)
         .map_err(|e| e.to_string())?;
