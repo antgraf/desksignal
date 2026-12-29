@@ -87,7 +87,7 @@ impl MailRuntime {
         &self.filter
     }
 
-    fn ensure_signed_out(&self) -> Result<()> {
+    pub(crate) fn ensure_signed_out(&self) -> Result<()> {
         if self.waiting_for_google() || self.has_credentials()? {
             return Err(Error::msg(
                 "Disconnect Gmail before changing sign-in details.",
@@ -96,9 +96,24 @@ impl MailRuntime {
         Ok(())
     }
 
+    pub(crate) fn install_api(
+        &self,
+        email: &str,
+        client: &crate::OAuthClient,
+        tokens: &crate::calendar::oauth::GoogleTokens,
+        cloud: bool,
+    ) -> Result<()> {
+        let _guard = self.connector.lock().expect("mail lock");
+        self.ensure_signed_out()?;
+        super::oauth::install_api(self.secrets.as_ref(), email, client, tokens, cloud)?;
+        self.set_active(email.to_string(), 0);
+        Ok(())
+    }
+
     pub fn save_client(&self, email: &str, client_id: &str, client_secret: &str) -> Result<()> {
         let _guard = self.connector.lock().expect("mail lock");
         self.ensure_signed_out()?;
+        self.secrets.delete(super::oauth::API_MODE)?;
         OauthWizard::save_client(self.secrets.as_ref(), email, client_id, client_secret)
     }
 
@@ -126,6 +141,7 @@ impl MailRuntime {
             user: user.clone(),
             password: password.trim().to_string(),
         })?;
+        self.secrets.delete(super::oauth::API_MODE)?;
         OauthWizard::save_app_password(self.secrets.as_ref(), email, password)?;
         self.set_active(user, connector.uid_validity());
         Ok(())
@@ -203,6 +219,22 @@ impl MailRuntime {
 
         let email = stored_email(self.secrets.as_ref())?
             .ok_or_else(|| Error::msg("Enter the Gmail address first."))?;
+        if let Some(mode) = self.secrets.get(super::oauth::API_MODE)? {
+            let token = self.wizard.refresh_if_needed(self.secrets.as_ref())?;
+            let http = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| Error::msg("Could not start Gmail."))?;
+            let inbox = super::api::Inbox {
+                http: &http,
+                token: &token,
+                base: "https://gmail.googleapis.com/gmail/v1/users/me",
+            };
+            self.sync_api(db, &email, &inbox, mode == "cloud", notify)?;
+            self.set_active(email, 0);
+            return Ok(());
+        }
         let auth = self.current_auth(&email)?;
         if let Err(err) = connector.connect(&auth) {
             if signing_in {
@@ -270,6 +302,72 @@ impl MailRuntime {
         Ok(())
     }
 
+    pub(super) fn sync_api(
+        &self,
+        db: &Mutex<Connection>,
+        email: &str,
+        inbox: &super::api::Inbox,
+        cloud: bool,
+        notify: impl Fn(&StoredMailMessage),
+    ) -> Result<()> {
+        let (ids, next, baseline) = inbox.changes(email, super::api::cursor(db, email)?)?;
+        for id in ids {
+            if super::api::known(db, email, &id)? {
+                continue;
+            }
+            let Some(message) = inbox.message(&id)? else {
+                continue;
+            };
+            let body = message.body.clone();
+            let mut row = summarize(message);
+            let rules = {
+                let db = db.lock().expect("database lock");
+                row.uid =
+                    db.query_row("SELECT COALESCE(MAX(uid),0)+1 FROM gmail_ids", [], |r| {
+                        r.get(0)
+                    })?;
+                list_mail_rules(&db, email)?
+            };
+            if cloud {
+                let decision = self.filter.classify_mail(
+                    db,
+                    email,
+                    0,
+                    row.uid,
+                    &row.sender,
+                    &row.subject,
+                    &body,
+                    row.otp.as_deref(),
+                    &rules,
+                )?;
+                row.action = decision.action;
+                row.classified_action = decision.classified_action;
+            } else {
+                row.action = super::decide(&row.sender, &row.subject, row.otp.as_deref(), &rules)
+                    .as_str()
+                    .into();
+            }
+            {
+                let db = db.lock().expect("database lock");
+                let tx = db.unchecked_transaction()?;
+                tx.execute(
+                    "INSERT INTO gmail_ids(uid,account,gmail_id) VALUES(?1,?2,?3)",
+                    rusqlite::params![row.uid, email, id],
+                )?;
+                upsert_mail_message(&tx, email, 0, &row)?;
+                tx.commit()?;
+            }
+            if !baseline && row.action != "silence" {
+                notify(&row);
+            }
+        }
+        db.lock().expect("database lock").execute(
+            "INSERT OR REPLACE INTO gmail_history(account,history_id) VALUES(?1,?2)",
+            [email, &next],
+        )?;
+        Ok(())
+    }
+
     pub fn add_one_click_rule(
         &self,
         db: &Connection,
@@ -320,12 +418,14 @@ impl MailRuntime {
 
     /// Recent inbox rows for the assistant. Cached mail stays hidden after disconnect.
     pub fn assistant_mail(&self, db: &Connection, limit: u32) -> Result<Vec<StoredMailMessage>> {
-        let snapshot = self.snapshot(db)?;
-        if snapshot.connected {
-            Ok(snapshot.messages.into_iter().take(limit as usize).collect())
-        } else {
-            Ok(Vec::new())
+        let session = self.session.lock().expect("session lock");
+        let Some((email, validity)) = &session.active else {
+            return Ok(Vec::new());
+        };
+        if *validity == 0 && self.secrets.get(super::oauth::API_MODE)?.as_deref() != Some("cloud") {
+            return Ok(Vec::new());
         }
+        list_mail_messages(db, email, *validity, limit.min(40))
     }
 
     fn has_credentials(&self) -> Result<bool> {

@@ -12,6 +12,8 @@ This build connects Gmail, applies one-click rules, and copies a one-time code. 
 
 ## Bring-your-own Google OAuth
 
+For the [Google pilot](google-pilot.md), use Connect Google instead. For these legacy IMAP tests, expand **Advanced Gmail setup**.
+
 1. In Google Cloud, create a project. Enable the Gmail API if the console asks.
 2. Configure the OAuth consent screen as External / Testing. Add your Gmail address as a test user. Add the scope `https://mail.google.com/`.
 3. Create an OAuth client of type **Desktop app**. Copy the client ID and client secret.

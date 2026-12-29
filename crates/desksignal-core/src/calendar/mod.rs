@@ -2,7 +2,7 @@
 
 mod fake;
 mod google;
-mod oauth;
+pub(crate) mod oauth;
 mod reminders;
 
 use serde::{Deserialize, Serialize};

@@ -14,7 +14,7 @@ The desktop app can sign in to Google Messages, store incoming texts, list and r
 
 The desktop app can also connect Google Calendar, create an event on the primary calendar, and raise a local reminder notification. Calendar tokens stay in the OS secret store.
 
-Gmail connects with a bring-your-own Google OAuth client, or an app password. DeskSignal reads mail over IMAP, applies one-click rules, and copies one-time codes. Tokens stay in the OS secret store. Message bodies are not logged.
+[Google pilot builds](docs/google-pilot.md) offer **Live controls → Connect Google** for Gmail and Calendar together or separately. Gmail uses the read-only API with local rules and code detection by default. Enable mail sharing during sign-in to use AI filtering and assistant mail tools. Advanced setup retains custom OAuth and IMAP app passwords. Builds without a pilot client use advanced setup. Tokens stay in the OS secret store. Message bodies are not logged.
 
 After one-click rules, unmatched Gmail and SMS can be classified with TypeSafe Jev through Vercel AI Gateway. Codes and secrets are redacted first. The Gateway key stays in the OS secret store. If Jev is unavailable, DeskSignal uses rules only and queues the miss.
 

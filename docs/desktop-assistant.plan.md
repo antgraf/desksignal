@@ -1,7 +1,7 @@
 ---
 name: DeskSignal desktop assistant
 overview: >-
-  DeskSignal v0: Windows tray (OS-agnostic core), Gmail IMAP + BYO OAuth,
+  DeskSignal v0: Windows tray (OS-agnostic core), Gmail API + advanced IMAP,
   Google Calendar, SMS/RCS through the official Google Messages web client
   in a WebView2 helper (no Android companion in v0), rules + TypeSafe Jev
   cloud default, OpenAI-compatible chat default (Ollama optional). The SMS
@@ -42,7 +42,7 @@ Canonical concept: [`concept-and-plan.md`](concept-and-plan.md). Helper details:
 
 - **Name:** DeskSignal; non-commercial; GitHub only (no stores)
 - **v0 OS:** Windows ship; OS-agnostic core
-- **Mail:** Gmail + `MailConnector`; BYO OAuth
+- **Mail:** [Google pilot](google-pilot.md) via Gmail API, advanced IMAP via `MailConnector` with BYO OAuth
 - **Calendar:** Google + `CalendarProvider`
 - **SMS:** official Google Messages web client, run by `sms-web-helper`. Sign in with the phone's Google account and confirm on the phone. **No companion APK in v0** (docs-only fallback)
 - **SMS send:** included in v0. A reply from the helper reached the phone

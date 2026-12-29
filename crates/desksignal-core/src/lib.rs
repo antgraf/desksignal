@@ -1,6 +1,7 @@
 //! DeskSignal core. This crate has no windowing or OS GUI dependency.
 
 mod calendar;
+pub mod google_setup;
 mod chat;
 mod db;
 mod error;

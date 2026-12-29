@@ -36,6 +36,13 @@ CREATE TABLE IF NOT EXISTS calendar_reminders (
 );
 -- Earlier preview builds used unscoped mail_messages/mail_rules. Leave
 -- those tables untouched: there is no reliable owner for their data.
+CREATE TABLE IF NOT EXISTS gmail_history (
+    account TEXT PRIMARY KEY, history_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gmail_ids (
+    uid INTEGER PRIMARY KEY, account TEXT NOT NULL, gmail_id TEXT NOT NULL,
+    UNIQUE(account, gmail_id)
+);
 CREATE TABLE IF NOT EXISTS inbox_cursors (
     account TEXT NOT NULL,
     validity INTEGER NOT NULL,

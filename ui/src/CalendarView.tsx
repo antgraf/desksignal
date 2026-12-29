@@ -61,7 +61,9 @@ function localInputToRfc3339(value: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00${sign}${hh}:${mm}`;
 }
 
-export function CalendarView() {
+export function CalendarView({ pilot, revision, onStatus }: {
+  pilot: boolean; revision: number; onStatus: (connected: boolean) => void;
+}) {
   const [status, setStatus] = useState<CalendarStatus | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [reminders, setReminders] = useState<CalendarReminder[]>([]);
@@ -80,6 +82,7 @@ export function CalendarView() {
   async function loadStatus() {
     const next = await invoke<CalendarStatus>("calendar_status");
     setStatus(next);
+    onStatus(next.connected);
     if (next.connected) {
       const listed = await invoke<CalendarEvent[]>("list_calendar_events");
       setEvents(listed);
@@ -91,8 +94,9 @@ export function CalendarView() {
   }
 
   useEffect(() => {
+    setError(null);
     void loadStatus().catch((err) => setError(String(err)));
-  }, []);
+  }, [revision]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -205,9 +209,11 @@ export function CalendarView() {
         </p>
         <p>
           {status?.connected ? "Connected" : "Not connected"}
-          {status?.hasClient ? " · OAuth client saved" : " · OAuth client needed"}
+          {!pilot && (status?.hasClient ? " · OAuth client saved" : " · OAuth client needed")}
         </p>
         {status?.detail ? <p className="muted">{status.detail}</p> : null}
+        <details open={!pilot}>
+          <summary>Advanced Calendar setup</summary>
         <div className="setup">
           <p>Set up Google Calendar access:</p>
           <ol>
@@ -274,6 +280,9 @@ export function CalendarView() {
           <button type="button" disabled={busy || !status?.hasClient} onClick={() => void connect()}>
             Connect Google Calendar
           </button>
+        </div>
+        </details>
+        <div className="row">
           <button type="button" className="secondary" disabled={busy || !status?.connected} onClick={() => void disconnect()}>
             Disconnect
           </button>
