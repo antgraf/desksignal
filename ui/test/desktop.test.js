@@ -45,6 +45,8 @@ async function desktop(t, options = {}) {
           case "get_snapshot":
             return { helper: { state: window.helperState }, settings, schema: options.schema, events: [],
               smsStorageWarning: options.warning };
+          case "google_configured": return !!options.pilot;
+          case "connect_google": window.googleArgs = args; return "Gmail only";
           case "mail_snapshot": return {};
           case "sms_list_rules": return [];
           case "filter_status": return { backend: "local", queued: 0 };
@@ -90,6 +92,15 @@ async function desktop(t, options = {}) {
   const reply = page.getByLabel("Reply", { exact: true });
   return { page, click, reply, sends: () => page.evaluate(() => window.sends) };
 }
+
+test("pilot sends only selected services and defaults to local mail", async t => {
+  const { page, click } = await desktop(t, { pilot: true });
+  await page.getByLabel(/Calendar · See upcoming/).uncheck();
+  await click("Continue with Google");
+  await page.getByText("Gmail only").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.googleArgs), { gmail: true, events: false, cloudMail: false });
+  assert.equal(await page.getByText("OAuth client ID").first().isVisible(), false);
+});
 
 async function alpha(t, options) {
   const app = await desktop(t, options);

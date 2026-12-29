@@ -429,3 +429,99 @@ fn jev_silences_a_rule_miss_and_rules_still_win() {
     let promo = listed.iter().find(|message| message.uid == 8).unwrap();
     assert_eq!(promo.action, "notify");
 }
+
+#[test]
+fn gmail_api_local_baseline_then_paginated_history() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use serde_json::json;
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let message = |raw: String| json!({"internalDate":"1700000000000","labelIds":["INBOX"],"raw":URL_SAFE_NO_PAD.encode(raw)});
+        for (path, body) in [
+            (
+                "profile",
+                json!({"emailAddress":"test@example.org","historyId":"100"}),
+            ),
+            ("messages?", json!({"messages":[{"id":"deadbeef12345678"}]})),
+            ("messages/deadbeef12345678?", message(promo_raw())),
+            (
+                "history?startHistoryId=100",
+                json!({"nextPageToken":"next","history":[{"messagesAdded":[{"message":{"id":"deadbeef12345678"}}]}]}),
+            ),
+            (
+                "history?startHistoryId=100",
+                json!({"historyId":"101","history":[{"messagesAdded":[{"message":{"id":"b"}}]}]}),
+            ),
+            ("messages/b?", message(otp_raw())),
+            ("history?startHistoryId=101", json!({"historyId":"102"})),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = Vec::new();
+            while !bytes.ends_with(b"\r\n\r\n") {
+                let mut b = [0];
+                stream.read_exact(&mut b).unwrap();
+                bytes.push(b[0]);
+            }
+            assert!(String::from_utf8(bytes)
+                .unwrap()
+                .starts_with(&format!("GET /{path}")));
+            let text = body.to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                text.len()
+            )
+            .unwrap();
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let db = Mutex::new(open_database(&dir.path().join("mail.db")).unwrap());
+    let secrets = Arc::new(MemoryPorts::default());
+    let runtime = MailRuntime::new(secrets.clone());
+    let http = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let inbox = super::api::Inbox {
+        http: &http,
+        base: &base,
+        token: "fake",
+    };
+    let email = "test@example.org";
+    runtime
+        .install_api(
+            email,
+            &crate::OAuthClient {
+                client_id: "desktop".into(),
+                client_secret: String::new(),
+            },
+            &crate::calendar::oauth::GoogleTokens {
+                access_token: "fake".into(),
+                refresh_token: Some("offline".into()),
+                expires_in: 3600,
+                scope: String::new(),
+            },
+            false,
+        )
+        .unwrap();
+    let alerts = std::cell::Cell::new(0);
+    for count in [0, 1, 1] {
+        runtime
+            .sync_api(&db, email, &inbox, false, |row| {
+                assert_eq!(row.otp.as_deref(), Some("482193"));
+                alerts.set(alerts.get() + 1);
+            })
+            .unwrap();
+        assert_eq!(alerts.get(), count);
+    }
+    server.join().unwrap();
+    let conn = db.lock().unwrap();
+    assert_eq!(runtime.snapshot(&conn).unwrap().messages.len(), 2);
+    assert!(runtime.assistant_mail(&conn, 10).unwrap().is_empty());
+    assert_eq!(runtime.filter().status(&conn).unwrap().queued, 0);
+    runtime.disconnect().unwrap();
+    assert!(secrets.get(super::oauth::API_MODE).unwrap().is_none());
+}

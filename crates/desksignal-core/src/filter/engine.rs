@@ -208,6 +208,21 @@ impl FilterEngine {
         let pending = list_queue(&*db.lock().expect("database lock"), 20)?;
         let mut done = 0;
         for item in pending {
+            // A previously opted-in Gmail session may have left queued work.
+            if item.channel == "mail"
+                && item
+                    .message_key
+                    .rsplit_once(':')
+                    .is_some_and(|(key, _)| key.ends_with(":0"))
+            {
+                let email = self.secrets.get("gmail.email")?.unwrap_or_default();
+                if self.secrets.get("gmail.api_mode")?.as_deref() != Some("cloud")
+                    || !item.message_key.starts_with(&format!("{email}:0:"))
+                {
+                    delete_queued(&*db.lock().expect("database lock"), item.id)?;
+                    continue;
+                }
+            }
             let state = json!({
                 "channel": item.channel,
                 "text": item.redacted_state,

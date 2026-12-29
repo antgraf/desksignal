@@ -1,6 +1,7 @@
 import { Preview } from "./Preview";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { GoogleSetup } from "./GoogleSetup";
 import { CalendarView } from "./CalendarView";
 import { FilterView } from "./FilterView";
 import { MailView } from "./MailView";
@@ -90,6 +91,11 @@ const STATE_TEXT: Record<string, string> = {
 };
 
 export function App() {
+  const [pilot, setPilot] = useState(false);
+  const [hasMail, setHasMail] = useState(false);
+  const [hasCalendar, setHasCalendar] = useState(false);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => { void invoke<boolean>("google_configured").then(setPilot).catch(() => setPilot(false)); }, []);
   const [preview, setPreview] = useState(true);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const preferences = usePreferences();
@@ -283,6 +289,8 @@ export function App() {
           Google offers no API for that.
         </p>
       </header>
+      {pilot && <GoogleSetup hasMail={hasMail} hasCalendar={hasCalendar}
+        refresh={() => setRevision(n => n + 1)} />}
 
       <section className="card">
         <h2>Messages helper</h2>
@@ -461,8 +469,8 @@ export function App() {
       </section>
 
       <FilterView />
-      <MailView />
-      <CalendarView />
+      <MailView onStatus={setHasMail} />
+      <CalendarView pilot={pilot} revision={revision} onStatus={setHasCalendar} />
       <section className="card">
         <h2>Quick assistant</h2>
         <p className="muted">Open a separate chat window. Tools read mail, SMS, and calendar from this app.</p>

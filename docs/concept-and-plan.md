@@ -10,7 +10,7 @@
 | **Jev** | TypeSafe System One (`typesafe-ai/jev` on [Vercel AI Gateway](https://vercel.com/ai-gateway/models/typesafe-ai/jev)) — classify/route only. **Default = TypeSafe cloud via Gateway.** Local classifiers optional behind the same interface. |
 | **Chat / extraction LLM** | **Default = OpenAI-compatible cloud** (configurable **base URL + API key**). **Local (e.g. Ollama)** supported behind the same provider interface. |
 | **Distribution** | Non-commercial; Anton, friends, anyone who wants it. **No stores.** **GitHub releases** for the desktop app. |
-| **Email v0** | **Gmail only**; general **IMAP/`MailConnector`** for later providers. BYO Google OAuth client for friends. |
+| **Email v0** | **Gmail only**; general **IMAP/`MailConnector`** for later providers. [Shared Google desktop client for friends](google-pilot.md) with read-only Gmail API. Custom OAuth for advanced setup. |
 | **Calendar v0** | **Google Calendar**; **`CalendarProvider`** for CalDAV/ICS later. |
 | **Platform v0** | **Windows** ship; **OS-agnostic core**. |
 | **SMS v0** | Use the official [Google Messages web client](https://messages.google.com/web/conversations) inside `desksignal-messages.exe`. Sign in with the phone's Google account and confirm on the phone. Receive and send SMS/RCS. **No Android companion in v0** (companion kept only as a documented fallback if this path dies). |
@@ -41,7 +41,7 @@ One-line: *“Your inbox and texts, filtered and actionable, without opening ano
 
 ## 2. Personas & key flows (v0)
 
-1. Install from GitHub → tray → BYO Gmail OAuth → Google Calendar → **sign in to Google Messages in the helper and confirm on the phone** → rules → Gateway key (Jev) + OpenAI-compatible chat endpoint → done.
+1. Install from GitHub → tray → Connect Google → choose Gmail and/or Calendar → **sign in to Google Messages in the helper and confirm on the phone** → rules → Gateway key (Jev) + OpenAI-compatible chat endpoint → done.
 2. SMS/email OTP → local regex → toast + Copy; redact before Jev.
 3. Marketing → rules or Jev → silence.
 4. Appointment → Google Calendar propose/create.
@@ -55,7 +55,7 @@ One-line: *“Your inbox and texts, filtered and actionable, without opening ano
 ### v0
 
 - Windows tray (OS-abstracted core).
-- Gmail via `MailConnector` + IMAP / BYO OAuth (+ app-password fallback).
+- Gmail via the [Google pilot](google-pilot.md) or advanced IMAP / BYO OAuth (+ app-password fallback).
 - Google Calendar via `CalendarProvider`.
 - **SMS/RCS:** sign in like the official web client; receive texts into rules/Jev/OTP/appointments; send a reply.
 - Rules + **Jev** (cloud default) + OpenAI-compatible **chat** (cloud default; Ollama optional).
@@ -133,7 +133,7 @@ The repository is under the **MIT License**. AGPL-3.0 was used only while the pl
 
 ## 6. Email
 
-Gmail IMAP + **BYO OAuth desktop client** for friends; app-password fallback; `MailConnector` abstraction. No store verification.
+See [Google pilot](google-pilot.md) for current onboarding and verification. IMAP with custom credentials remains available.
 
 ---
 

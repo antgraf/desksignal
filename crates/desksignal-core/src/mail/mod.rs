@@ -5,6 +5,7 @@ mod connector;
 #[cfg(test)]
 mod fake;
 mod gmail;
+mod api;
 mod http;
 mod imap;
 mod oauth;

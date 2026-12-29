@@ -29,7 +29,7 @@ type MailSnapshot = {
   rules: MailRule[];
 };
 
-export function MailView() {
+export function MailView({ onStatus }: { onStatus: (saved: boolean) => void }) {
   const [mail, setMail] = useState<MailSnapshot | null>(null);
   const [email, setEmail] = useState("");
   const [clientId, setClientId] = useState("");
@@ -52,6 +52,7 @@ export function MailView() {
         if (revision.current !== current) return;
         setSnapshotFailed(false);
         setMail(next);
+        onStatus(!!(next.hasSavedCredentials || next.connected || next.waitingForGoogle));
         if (next.email) setEmail((value) => value || next.email || "");
       } catch {
         if (revision.current !== current) return;
@@ -155,15 +156,12 @@ export function MailView() {
     <>
       <section className="card">
         <h2>Gmail</h2>
-        <p className="muted">
-          Bring your own Google desktop OAuth client. Tokens stay in the OS secret store. DeskSignal reads
-          Gmail over IMAP and does not log message bodies.
-        </p>
         <p role="status">{status}</p>
         {error ? <p role="alert" className="error">{error}</p> : null}
         {mail?.detail ? <p className="muted">{mail.detail}</p> : null}
         {mail && !mail.connected && !mail.waitingForGoogle && !mail.hasSavedCredentials ? (
-          <>
+          <details>
+            <summary>Advanced Gmail setup · IMAP</summary>
             <label>
               Gmail address
               <input type="text" disabled={busy} value={email} onChange={(event) => setEmail(event.target.value)} />
@@ -211,7 +209,7 @@ export function MailView() {
                 Connect with app password
               </button>
             </div>
-          </>
+          </details>
         ) : null}
         {mail && (mail.connected || mail.waitingForGoogle || mail.email || mail.hasSavedCredentials) ? (
           <div className="row">

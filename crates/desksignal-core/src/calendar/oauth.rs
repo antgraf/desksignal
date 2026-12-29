@@ -41,6 +41,8 @@ pub struct GoogleTokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_in: u64,
+    #[serde(default)]
+    pub scope: String,
 }
 
 pub struct LoopbackWait {
@@ -208,7 +210,7 @@ fn read_redirect(mut stream: TcpStream, expected_state: &str) -> Result<String> 
     } else {
         (
             "200 OK",
-            "Return to DeskSignal to check whether Calendar connected. You can close this window.",
+            "Return to DeskSignal to check which services connected. You can close this window.",
         )
     };
     let response = format!(
@@ -292,6 +294,7 @@ fn token_request(
         return Err(Error::msg("Google did not return an access token."));
     }
     Ok(GoogleTokens {
+        scope: parsed.scope,
         access_token: parsed.access_token,
         refresh_token: parsed.refresh_token.filter(|value| !value.is_empty()),
         expires_in: parsed.expires_in.unwrap_or(3600),
@@ -303,6 +306,8 @@ struct TokenResponse {
     access_token: String,
     refresh_token: Option<String>,
     expires_in: Option<u64>,
+    #[serde(default)]
+    scope: String,
 }
 
 pub fn google_error(body: &str, fallback: &str) -> String {
@@ -442,6 +447,7 @@ mod tests {
         assert!(store_tokens(
             &store,
             &GoogleTokens {
+                scope: String::new(),
                 access_token: "new".into(),
                 refresh_token: Some("new-refresh".into()),
                 expires_in: 3600,

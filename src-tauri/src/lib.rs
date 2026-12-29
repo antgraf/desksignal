@@ -225,7 +225,7 @@ fn calendar_status_of(state: &AppState) -> Result<CalendarStatus, String> {
         connected,
         detail: if connected {
             None
-        } else if has_client {
+        } else if has_client || desksignal_core::google_setup::configured() {
             Some("Connect Google Calendar to create events.".into())
         } else {
             Some("Save a Google Desktop OAuth client, then connect.".into())
@@ -532,6 +532,8 @@ pub fn run() {
             create_calendar_event,
             retry_calendar_reminder,
             list_calendar_reminders,
+            mail::google_configured,
+            mail::connect_google,
             mail::mail_snapshot,
             mail::mail_save_client,
             mail::mail_begin_oauth,

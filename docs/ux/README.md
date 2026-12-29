@@ -64,7 +64,7 @@ A proposal to send or create shows the full message and recipient or event field
 
 ## Setup and recovery
 
-On first run, put **Connect a source** in the center with Texts, Gmail and Calendar options. Explain phone pairing, Gmail OAuth or app password, and Calendar authorization in the selected setup flow. Let the user finish with one connection. Offer optional filtering and assistant setup later. Keep **Settings → Connections, Notifications, Rules & filtering, Assistant, General, Backup & restore** reachable throughout. Reuse the [schema-driven preferences and separate secret controls](../../README.md#preferences-on-windows). Keep helper diagnostics inside Connections.
+On first run, put **Connect a source** in the center with Texts, Gmail and Calendar options. Explain phone pairing separately. Use [Connect Google](../google-pilot.md) for Gmail and Calendar, with manual credentials under Advanced. Let the user finish with one connection. Offer optional filtering and assistant setup later. Keep **Settings → Connections, Notifications, Rules & filtering, Assistant, General, Backup & restore** reachable throughout. Reuse the [schema-driven preferences and separate secret controls](../../README.md#preferences-on-windows). Keep helper diagnostics inside Connections.
 
 | Situation | Visible behavior |
 | --- | --- |

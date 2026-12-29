@@ -82,6 +82,23 @@ impl GoogleCalendar {
         save_oauth_client(self.secrets.as_ref(), id, secret)
     }
 
+    pub(crate) fn install_pilot(&self, client: &OAuthClient, tokens: &GoogleTokens) -> Result<()> {
+        let mut session = self.session()?;
+        if stored_refresh_token(self.secrets.as_ref())?.is_some() {
+            return Err(Error::msg(
+                "Disconnect Calendar before connecting a new account.",
+            ));
+        }
+        *session += 1;
+        self.secrets.delete(super::oauth::SECRET_CLIENT_SECRET)?;
+        save_oauth_client(
+            self.secrets.as_ref(),
+            &client.client_id,
+            &client.client_secret,
+        )?;
+        store_tokens(self.secrets.as_ref(), tokens)
+    }
+
     fn client(&self) -> Result<OAuthClient> {
         load_oauth_client(self.secrets.as_ref())?
             .ok_or_else(|| Error::msg("Save a Google OAuth client ID before connecting Calendar."))
@@ -115,7 +132,13 @@ impl GoogleCalendar {
             &redirect_uri,
             &state,
             &pkce.challenge,
-            CALENDAR_SCOPE,
+            if Some(client.client_id.as_str())
+                == option_env!("DESKSIGNAL_GOOGLE_CLIENT_ID").map(str::trim)
+            {
+                crate::google_setup::EVENTS
+            } else {
+                CALENDAR_SCOPE
+            },
         );
         Ok(PendingGoogleConnect {
             session: *session,
@@ -156,6 +179,7 @@ impl GoogleCalendar {
         store_tokens(
             self.secrets.as_ref(),
             &GoogleTokens {
+                scope: tokens.scope,
                 access_token: tokens.access_token,
                 refresh_token: tokens.refresh_token.or(Some(refresh.to_string())),
                 expires_in: tokens.expires_in,

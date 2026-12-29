@@ -14,6 +14,39 @@ async fn worker<T: Send + 'static>(
         .map_err(|_| "The Gmail worker stopped.".to_string())?
 }
 
+#[tauri::command]
+pub fn google_configured() -> bool {
+    desksignal_core::google_setup::configured()
+}
+
+#[tauri::command]
+pub async fn connect_google(
+    app: AppHandle,
+    gmail: bool,
+    events: bool,
+    cloud_mail: bool,
+) -> Result<String, String> {
+    let handle = app.clone();
+    worker(app, move |state| {
+        let report = desksignal_core::google_setup::connect(
+            &state.calendar,
+            &state.mail,
+            gmail,
+            events,
+            cloud_mail,
+            crate::platform::open_url,
+        )
+        .map_err(|e| e.to_string())?;
+        if gmail {
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = sync_mail(&handle.state::<AppState>());
+            });
+        }
+        Ok(report)
+    })
+    .await
+}
+
 fn snapshot(state: &AppState) -> Result<MailSnapshot, String> {
     let db = state
         .db

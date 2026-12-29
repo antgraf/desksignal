@@ -16,6 +16,34 @@ pub const GMAIL_SCOPE: &str = "https://mail.google.com/";
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
+pub(super) const API_MODE: &str = "gmail.api_mode";
+pub(super) fn install_api(
+    secrets: &dyn SecretStore,
+    email: &str,
+    client: &crate::OAuthClient,
+    tokens: &crate::calendar::oauth::GoogleTokens,
+    cloud: bool,
+) -> Result<()> {
+    let refresh = tokens
+        .refresh_token
+        .as_deref()
+        .filter(|t| !t.trim().is_empty())
+        .ok_or_else(|| Error::msg("Google did not grant offline access."))?;
+    clear_mail_secrets(secrets)?;
+    secrets.set(SECRET_EMAIL, email)?;
+    secrets.set(SECRET_CLIENT_ID, &client.client_id)?;
+    if !client.client_secret.is_empty() {
+        secrets.set(SECRET_CLIENT_SECRET, &client.client_secret)?;
+    }
+    secrets.set(API_MODE, if cloud { "cloud" } else { "local" })?;
+    secrets.set(SECRET_ACCESS, &tokens.access_token)?;
+    secrets.set(
+        SECRET_EXPIRES,
+        &(now_secs() + tokens.expires_in).to_string(),
+    )?;
+    secrets.set(SECRET_REFRESH, refresh)
+}
+
 const SECRET_EMAIL: &str = "gmail.email";
 const SECRET_CLIENT_ID: &str = "gmail.client_id";
 const SECRET_CLIENT_SECRET: &str = "gmail.client_secret";
@@ -199,22 +227,20 @@ impl OauthWizard {
         let client_id = secrets
             .get(SECRET_CLIENT_ID)?
             .ok_or_else(|| Error::msg("Gmail is not signed in."))?;
-        let client_secret = secrets
-            .get(SECRET_CLIENT_SECRET)?
-            .ok_or_else(|| Error::msg("Gmail is not signed in."))?;
+        let client_secret = secrets.get(SECRET_CLIENT_SECRET)?.unwrap_or_default();
         let refresh = secrets
             .get(SECRET_REFRESH)?
             .ok_or_else(|| Error::msg("Gmail is not signed in."))?;
-        let body = crate::mail::http::post_form(
-            &self.endpoints.token_url,
-            &[
-                ("client_id", &client_id),
-                ("client_secret", &client_secret),
-                ("refresh_token", &refresh),
-                ("grant_type", "refresh_token"),
-            ],
-        )
-        .map_err(|_| Error::msg("Could not refresh the Gmail sign-in."))?;
+        let mut form = vec![
+            ("client_id", client_id.as_str()),
+            ("refresh_token", refresh.as_str()),
+            ("grant_type", "refresh_token"),
+        ];
+        if !client_secret.is_empty() {
+            form.push(("client_secret", client_secret.as_str()));
+        }
+        let body = crate::mail::http::post_form(&self.endpoints.token_url, &form)
+            .map_err(|_| Error::msg("Could not refresh the Gmail sign-in."))?;
         store_tokens(
             secrets,
             serde_json::from_str(&body)
@@ -263,7 +289,12 @@ pub fn clear_mail_auth(secrets: &dyn SecretStore) -> Result<()> {
 
 pub fn clear_mail_secrets(secrets: &dyn SecretStore) -> Result<()> {
     clear_mail_auth(secrets)?;
-    for name in [SECRET_EMAIL, SECRET_CLIENT_ID, SECRET_CLIENT_SECRET] {
+    for name in [
+        SECRET_EMAIL,
+        SECRET_CLIENT_ID,
+        SECRET_CLIENT_SECRET,
+        API_MODE,
+    ] {
         secrets.delete(name)?;
     }
     Ok(())
