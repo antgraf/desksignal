@@ -28,10 +28,10 @@ todos:
     status: completed
   - id: m6-assistant
     content: "M6 — Assistant: OpenAI-compatible default (base URL+key); Ollama option; tools"
-    status: in_progress
+    status: completed
   - id: m7-polish
     content: "M7 — Polish: GitHub release (app + helper), license notices, sign-in docs, ToS/account-risk warning"
-    status: pending
+    status: in_progress
 ---
 
 # DeskSignal — implementation plan

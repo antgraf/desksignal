@@ -63,6 +63,7 @@ struct Snapshot {
     helper: HelperSnapshot,
     launch_at_login: bool,
     data_dir: String,
+    messages_risk_acknowledged: bool,
     events: Vec<StoredSmsEvent>,
     sms_storage_warning: Option<String>,
 }
@@ -108,15 +109,20 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
         .map(|path| path.display().to_string())
         .unwrap_or_default();
     let mut sms_storage_warning = state.sms_storage.warning();
-    let events = state
-        .db
-        .lock()
-        .ok()
-        .and_then(|db| list_sms_events(&db, 30).ok())
-        .unwrap_or_else(|| {
-            sms_storage_warning.get_or_insert_with(|| "Incoming history is unavailable.".into());
-            Vec::new()
-        });
+    let (messages_risk_acknowledged, events) = {
+        let db = state.db.lock().ok();
+        let acknowledged = db
+            .as_ref()
+            .and_then(|db| desksignal_core::messages_risk_acknowledged(db).ok())
+            .unwrap_or(false);
+        let events = db
+            .and_then(|db| list_sms_events(&db, 30).ok())
+            .unwrap_or_else(|| {
+                sms_storage_warning.get_or_insert_with(|| "Incoming history is unavailable.".into());
+                Vec::new()
+            });
+        (acknowledged, events)
+    };
     publish_tray(&state);
     Ok(Snapshot {
         settings,
@@ -125,9 +131,19 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
         helper: state.helper.snapshot(),
         launch_at_login,
         data_dir,
+        messages_risk_acknowledged,
         events,
         sms_storage_warning,
     })
+}
+
+#[tauri::command]
+fn acknowledge_messages_risk(state: State<AppState>) -> Result<(), String> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| "The database is unavailable.".to_string())?;
+    desksignal_core::acknowledge_messages_risk(&db).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -518,6 +534,7 @@ pub fn run() {
             list_conversations,
             list_messages,
             send_reply,
+            acknowledge_messages_risk,
             settings::save_app_settings,
             settings::import_settings,
             settings::export_settings,

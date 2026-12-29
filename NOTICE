@@ -1,0 +1,7 @@
+DeskSignal
+Copyright (c) 2026 antgraf
+
+This product is licensed under the MIT License. See LICENSE.
+
+Third-party libraries shipped with the Windows app and the Messages helper
+are listed in THIRD_PARTY_NOTICES.md. License texts are under licenses/.

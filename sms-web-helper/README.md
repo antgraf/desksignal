@@ -112,7 +112,7 @@ The former `allowContactMatch` flag no longer authorizes a saved name. Update .N
 
 - Text only: no attachments, reactions or group management.
 - It depends on Google's page. Every selector is at the top of `page/bridge.js`, and `layout_changed` is reported when the page is not recognized. That can also appear briefly on an unfamiliar sign-in step.
-- It is unofficial automation. Google could block it or act against the account.
+- It is unofficial automation of the official Google Messages website. That can conflict with Google's Terms of Service and can put the account at risk. Sends stay user-initiated.
 - Google Messages must have message previews on, otherwise the text is only "New message".
 - Messages without a notification, such as muted conversations, are picked up from the conversation list (`source: "list"`). Their text can be shortened, and several arriving together may be reported as one.
 - A paused session is reloaded once every 10 minutes at most. If it stays `paused`, someone has to open the window.

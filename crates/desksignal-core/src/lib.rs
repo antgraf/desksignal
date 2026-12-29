@@ -28,7 +28,7 @@ pub use chat::{
     OpenAiChat, PendingAction, SurfacedOtp, VisibleMessage, CHAT_SECRET, SUGGESTED_CLOUD_BASE_URL,
     SUGGESTED_OLLAMA_BASE_URL,
 };
-pub use db::open_database;
+pub use db::{acknowledge_messages_risk, messages_risk_acknowledged, open_database};
 pub use error::{Error, Result};
 pub use events::{list_sms_events, record_sms_event, set_sms_filter, SmsStorage, StoredSmsEvent};
 pub use filter::{
