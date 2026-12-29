@@ -1,0 +1,14 @@
+{"id":1,"method":"hello","params":{"pluginId":"google.messages","release":"2.7.0","wire":{"major":1,"minor":0},"capabilities":{"connection.ui":{"major":1,"minor":0},"threads.read":{"major":1,"minor":0},"threads.reply":{"major":1,"minor":0},"inbox.receive":{"major":1,"minor":0}}}}
+{"id":1,"result":{"pluginId":"google.messages","release":"2.7.0","wire":{"major":1,"minor":0},"capabilities":{"connection.ui":{"major":1,"minor":0},"threads.read":{"major":1,"minor":0},"threads.reply":{"major":1,"minor":0},"inbox.receive":{"major":1,"minor":0}}}}
+{"id":2,"method":"status","params":{}}
+{"id":2,"result":{"state":"ready","session":"s1","accountId":"a1"}}
+{"event":"message","session":"s1","accountId":"a1","conversationId":"42","eventId":"e9","from":"Alex","text":"Lunch?","source":"notification","receivedAt":"2026-01-01T12:00:00Z"}
+{"id":3,"method":"conversations.list","params":{"session":"s1","accountId":"a1","limit":20}}
+{"id":3,"result":{"session":"s1","accountId":"a1","conversations":[{"conversationId":"42","name":"Alex","snippet":"Lunch?","unread":true,"muted":false,"time":"12:00"}]}}
+{"id":4,"method":"messages.list","params":{"session":"s1","accountId":"a1","conversationId":"42","limit":25}}
+{"id":4,"result":{"session":"s1","accountId":"a1","conversationId":"42","messages":[{"messageId":"m9","outgoing":false,"text":"Lunch?","time":"12:00"}]}}
+{"id":5,"method":"send","params":{"session":"s1","accountId":"a1","conversationId":"42","text":"Yes"}}
+{"id":5,"result":{"session":"s1","accountId":"a1","conversationId":"42","status":"accepted","messageId":"m10"}}
+{"event":"state","state":"phone_offline"}
+{"id":6,"method":"status","params":{}}
+{"id":6,"result":{"state":"phone_offline"}}

@@ -17,6 +17,8 @@
 
 ---
 
+> **Proposed change.** [ADR 0001](adr/0001-optional-integrations.md) describes optional, independently distributed process plugins. The [design](plugins/README.md) covers migration from the bundled Messages helper. The following plan still describes the existing distribution.
+
 ## Summary (read this first)
 
 **DeskSignal** triages Gmail + Android SMS/RCS, copies OTPs, proposes calendar events, surfaces important messages, and offers a tool-calling assistant.

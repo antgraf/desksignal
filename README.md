@@ -24,6 +24,7 @@ The day-long run, including PC sleep and the phone going offline, is postponed u
 
 See:
 
+- [Proposed optional plugin architecture](docs/adr/0001-optional-integrations.md) and [implementation handoff](docs/plugins/README.md) — separate Messages distribution, version negotiation, schemas and test fixtures
 - [Desktop UX vision](docs/ux/README.md) — proposed navigation, screen designs, interaction rules and implementation sequence
 - [Project review and follow-up work](docs/review/README.md) — prioritized findings, evidence, and acceptance tests
 - [`docs/concept-and-plan.md`](docs/concept-and-plan.md) — product concept and phased plan

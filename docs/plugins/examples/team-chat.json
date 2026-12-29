@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "id": "example.team-chat",
+  "name": "Team Chat",
+  "release": "7.0.0",
+  "entry": "team-chat.exe",
+  "wire": [
+    {
+      "major": 2,
+      "minMinor": 0,
+      "maxMinor": 0
+    },
+    {
+      "major": 1,
+      "minMinor": 0,
+      "maxMinor": 0
+    }
+  ],
+  "capabilities": {
+    "threads.read": {
+      "required": true,
+      "versions": [
+        {
+          "major": 1,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ]
+    },
+    "threads.reply": {
+      "required": false,
+      "versions": [
+        {
+          "major": 2,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ]
+    }
+  }
+}
