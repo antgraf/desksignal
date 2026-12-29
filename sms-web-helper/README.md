@@ -8,6 +8,8 @@ Your app  <- JSON lines over stdin/stdout ->  desksignal-messages.exe  ->  messa
 
 **Status:** on a Windows PC with a paired phone, sign-in, listing, reading and sending all worked, and reading is prompt. The day-long run is postponed until the first prototype is ready. See [What has been tested](#what-has-been-tested).
 
+> [Proposed plugin mode](../docs/plugins/README.md) is a future host integration. The standalone protocol and launch instructions below remain current.
+
 ## Try it
 
 You need Windows 10 or 11 (64-bit) and an Android phone that uses Google Messages. Windows 11 already includes the WebView2 Runtime; on Windows 10 the helper tells you if it is missing.
