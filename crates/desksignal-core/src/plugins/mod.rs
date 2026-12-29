@@ -33,6 +33,9 @@ pub struct View {
     pub grant: Option<String>,
 }
 impl View {
+    pub fn retained_grant<'a>(&self, observed: Option<&'a str>) -> Option<&'a str> {
+        observed.filter(|key| Some(*key) == self.grant.as_deref())
+    }
     pub fn has(&self, f: &str) -> bool {
         self.features.iter().any(|k| k == f)
     }
@@ -44,7 +47,7 @@ const STALE: &str = "Connection changed. Open the conversation again.";
 const BUSY: &str = "Plugin busy. Try again later.";
 pub enum Event {
     Changed,
-    Incoming(String, Value),
+    Incoming(String, Value, Option<String>),
 }
 #[derive(Default)]
 struct Live {

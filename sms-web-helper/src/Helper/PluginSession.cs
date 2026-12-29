@@ -32,12 +32,22 @@ internal sealed class PluginSession
 
     public string BeginDocument() => Epoch = Guid.NewGuid().ToString("N");
 
+    // /web is a complete slot, even though it prefixes every numbered slot.
+    private static bool SameSlot(string url, string? expected)
+    {
+        var parts = new Uri(url).AbsolutePath.Split('/');
+        if (parts.Length < 3 || parts[1] != "web" || string.IsNullOrEmpty(parts[2])) return false;
+        if (parts[2] != "u") return expected == "/web";
+        return parts.Length >= 5 && parts[3].Length > 0 && parts[3].All(char.IsAsciiDigit)
+            && expected == "/web/u/" + parts[3];
+    }
+
     public bool Observe(JsonObject message, string url, Action interrupt)
     {
         if (Epoch is null || (string?)message["epoch"] != Epoch || !NavigationPolicy.IsMessages(url)) return false;
         var path = (string?)message["accountPath"];
         var context = (string?)message["context"];
-        if (path is null || context is null || !new Uri(url).AbsolutePath.StartsWith(path + "/", StringComparison.Ordinal)) return false;
+        if (path is null || context is null || !SameSlot(url, path)) return false;
         if ((string?)message["event"] == "state")
         {
             if (_path != path || _context != context || (string?)message["state"] != "ready")
@@ -61,7 +71,7 @@ internal sealed class PluginSession
     {
         if (method is "status" or "show" or "hide") return true;
         if (_session is null || url is null || !NavigationPolicy.IsMessages(url)
-            || !new Uri(url).AbsolutePath.StartsWith(_path + "/", StringComparison.Ordinal)
+            || !SameSlot(url, _path)
             || (string?)p["session"] != _session || (string?)p["accountId"] != _account) return false;
         if (method == "sign_out") return true;
         if (!RequestBroker.Handles(method) || _pending.Count >= 32) return false;

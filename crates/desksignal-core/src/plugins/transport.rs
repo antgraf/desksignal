@@ -11,6 +11,7 @@ type Reply = mpsc::Sender<Result<Value>>;
 pub(super) enum Input {
     Request(String, &'static str, Value, Option<String>, Reply),
     Frame(Result<Value>),
+    Cancel(u32),
 }
 pub(super) fn submit(
     l: &Live,
@@ -45,6 +46,37 @@ fn timeout(m: &str) -> Duration {
         },
     )
 }
+// A request can sit behind a stalled pipe write. Check its original
+// authority when the writer takes it, without holding a gate across I/O.
+struct Outbound {
+    bytes: Vec<u8>,
+    id: u32,
+    method: &'static str,
+    handle: Option<String>,
+    selection: Option<String>,
+    deadline: Instant,
+}
+impl Outbound {
+    fn permitted(&self, l: &Live) -> bool {
+        if self.deadline <= Instant::now() || l.tx.is_none() {
+            return false;
+        }
+        match self.method {
+            "hello" | "status" => true,
+            "sign_out" => l.view.phase == "signing_out",
+            "show" | "hide" => self.handle.is_some() && l.view.control_handle == self.handle,
+            _ => {
+                self.handle.is_some()
+                    && l.view.connection_handle == self.handle
+                    && (self.method != "send"
+                        || l.selected
+                            .as_ref()
+                            .is_some_and(|(_, _, key)| Some(key) == self.selection.as_ref()))
+            }
+        }
+    }
+}
+
 struct Pending {
     method: &'static str,
     params: Value,
@@ -55,7 +87,7 @@ struct Pending {
 struct Session<'a> {
     p: &'a Provider,
     pkg: &'a manifest::Package,
-    writer: mpsc::SyncSender<Vec<u8>>,
+    writer: mpsc::SyncSender<Outbound>,
     last: u32,
     pending: HashMap<u32, Pending>,
     retired: HashSet<String>,
@@ -65,7 +97,14 @@ struct Session<'a> {
     ready_since: Option<Instant>,
 }
 impl Session<'_> {
-    fn issue(&mut self, method: &'static str, params: Value, reply: Option<Reply>) -> Result<()> {
+    fn issue(
+        &mut self,
+        method: &'static str,
+        params: Value,
+        reply: Option<Reply>,
+        handle: Option<String>,
+        selection: Option<String>,
+    ) -> Result<()> {
         if self.last >= i32::MAX as u32 {
             return Err(LOST);
         }
@@ -77,14 +116,24 @@ impl Session<'_> {
             return Err(INVALID);
         }
         bytes.push(b'\n');
-        self.writer.try_send(bytes).map_err(|_| LOST)?;
+        let deadline = Instant::now() + timeout(method);
+        self.writer
+            .try_send(Outbound {
+                bytes,
+                id: self.last,
+                method,
+                handle,
+                selection,
+                deadline,
+            })
+            .map_err(|_| LOST)?;
         self.pending.insert(
             self.last,
             Pending {
                 method,
                 params,
                 reply,
-                deadline: Instant::now() + timeout(method),
+                deadline,
                 revision: self.revision,
             },
         );
@@ -125,7 +174,7 @@ impl Session<'_> {
             let _ = tx.send(Err(BUSY));
             return Ok(());
         }
-        self.issue(m, args, Some(tx))
+        self.issue(m, args, Some(tx), Some(h), selection)
     }
     fn state(&mut self, v: &Value) -> Result<()> {
         check("status", v)?;
@@ -208,6 +257,7 @@ impl Session<'_> {
                             .try_send(Event::Incoming(
                                 l.view.connection_handle.clone().ok_or(INVALID)?,
                                 v,
+                                l.view.grant.clone(),
                             ))
                             .map_err(|_| "Plugin queue full. Some messages may be missing.")?;
                     }
@@ -253,18 +303,18 @@ impl Session<'_> {
                     return Err(INVALID);
                 }
                 self.active = true;
-                self.issue("status", json!({}), None)?;
+                self.issue("status", json!({}), None, None, None)?;
             }
             "status" => {
                 if call.revision == self.revision {
                     self.state(&r)?
                 } else {
-                    self.issue("status", json!({}), None)?
+                    self.issue("status", json!({}), None, None, None)?
                 }
             }
             "sign_out" => {
                 self.signing = call.reply;
-                return self.issue("status", json!({}), None);
+                return self.issue("status", json!({}), None, None, None);
             }
             "show" | "hide" => {}
             method => {
@@ -328,13 +378,23 @@ impl Session<'_> {
         Ok(())
     }
     fn run(&mut self, rx: mpsc::Receiver<Input>) -> Result<()> {
-        self.issue("hello", self.pkg.hello.clone(), None)?;
+        self.issue("hello", self.pkg.hello.clone(), None, None, None)?;
         while !self.p.stop.load(Ordering::Acquire) {
             if self.pending.values().any(|x| Instant::now() >= x.deadline) {
                 return Err(LOST);
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(Input::Request(h, m, a, key, tx)) => self.request(h, m, a, key, tx)?,
+                Ok(Input::Cancel(id)) => {
+                    if let Some(call) = self.pending.remove(&id) {
+                        if call.method == "sign_out" {
+                            return Err(INVALID);
+                        }
+                        if let Some(tx) = call.reply {
+                            let _ = tx.send(Err(REFUSED));
+                        }
+                    }
+                }
                 Ok(Input::Frame(frame)) => self.frame(frame?)?,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(_) => return Err(LOST),
@@ -347,26 +407,39 @@ fn same_target(a: &Value, b: &Value) -> bool {
     a["session"] == b["session"] && a["accountId"] == b["accountId"]
 }
 
-fn launch(p: &Provider, pkg: &manifest::Package, budget: &mut usize) -> Result<()> {
-    let mut child = pkg
-        .command()?
-        .group()
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| LOST)?;
+fn launch(p: &Arc<Provider>, pkg: &manifest::Package, budget: &mut usize) -> Result<()> {
+    let mut command = pkg.command()?;
+    let mut group = command.group();
+    #[cfg(windows)]
+    group.kill_on_drop(true);
+    let mut child = group.spawn().map_err(|_| LOST)?;
     let mut stdin = child.inner().stdin.take().unwrap();
     let mut stdout = BufReader::new(child.inner().stdout.take().unwrap());
     let (tx, rx) = mpsc::sync_channel(256);
-    let (writer, writes) = mpsc::sync_channel::<Vec<u8>>(32);
+    let (writer, writes) = mpsc::sync_channel::<Outbound>(32);
     {
         let mut l = p.live.lock().unwrap();
         l.generation = nonce();
         l.tx = Some(tx.clone());
     }
     let fail = tx.clone();
+    let provider = p.clone();
     let output = thread::spawn(move || {
-        for bytes in writes {
-            if stdin.write_all(&bytes).and_then(|_| stdin.flush()).is_err() {
+        for frame in writes {
+            if provider.stop.load(Ordering::Acquire) {
+                break;
+            }
+            if !frame.permitted(&provider.live.lock().unwrap()) {
+                if fail.send(Input::Cancel(frame.id)).is_err() {
+                    break;
+                }
+                continue;
+            }
+            if stdin
+                .write_all(&frame.bytes)
+                .and_then(|_| stdin.flush())
+                .is_err()
+            {
                 let _ = fail.send(Input::Frame(Err(LOST)));
                 break;
             }
@@ -467,4 +540,29 @@ pub(super) fn supervise(p: Arc<Provider>, pkg: manifest::Package) {
             budget = 0;
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn queued_write_rechecks_authority() {
+    let mut live = Live::default();
+    live.tx = Some(mpsc::sync_channel(1).0);
+    live.view.connection_handle = Some("first".into());
+    live.selected = Some(("thread".into(), "Alex".into(), "key".into()));
+    let frame = Outbound {
+        bytes: vec![],
+        id: 5,
+        method: "send",
+        handle: Some("first".into()),
+        selection: Some("key".into()),
+        deadline: Instant::now() + timeout("send"),
+    };
+    assert!(frame.permitted(&live));
+    live.view.connection_handle = Some("second".into());
+    assert!(!frame.permitted(&live));
+    live.view.connection_handle = None;
+    live.view.phase = "signing_out";
+    assert!(!frame.permitted(&live));
+    live.tx = None;
+    assert!(!frame.permitted(&live));
 }

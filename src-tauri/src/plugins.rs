@@ -197,14 +197,15 @@ fn classify(s: &AppState, h: &str) {
         return;
     };
     for (id, sender, body) in items {
-        if !s
-            .plugins
-            .receive(h, |v, _, _| Ok(v.grant.as_ref() == Some(&grant)))
-            .unwrap_or(false)
-        {
+        let allowed = || {
+            s.plugins
+                .receive(h, |v, _, _| Ok(v.grant.as_ref() == Some(&grant)))
+                .unwrap_or(false)
+        };
+        if !allowed() {
             break;
         }
-        let Ok(action) = s.filter.evaluate_plugin(&sender, &body) else {
+        let Ok(action) = s.filter.evaluate_plugin(&sender, &body, &allowed) else {
             break;
         };
         let _ = s.scoped(h, |db, c, v| {
@@ -215,12 +216,12 @@ fn classify(s: &AppState, h: &str) {
         });
     }
 }
-fn incoming(app: &AppHandle, h: &str, message: &Value) {
+fn incoming(app: &AppHandle, h: &str, message: &Value, observed: Option<&str>) {
     let s = app.state::<AppState>();
     for delay in [0, 200, 800] {
         std::thread::sleep(Duration::from_millis(delay));
         match s.scoped(h, |db, c, v| {
-            storage::insert(db, c, message, v.grant.as_deref())
+            storage::insert(db, c, message, v.retained_grant(observed))
         }) {
             Ok(None) => return,
             Ok(Some(id)) => {
@@ -249,11 +250,11 @@ fn incoming(app: &AppHandle, h: &str, message: &Value) {
     s.plugins.warn(h);
 }
 pub fn listen_plugins(app: AppHandle, events: mpsc::Receiver<Event>) {
-    let (tx, rx) = mpsc::sync_channel::<(String, Value)>(256);
+    let (tx, rx) = mpsc::sync_channel::<(String, Value, Option<String>)>(256);
     let consumer = app.clone();
     std::thread::spawn(move || {
-        while let Ok((h, v)) = rx.recv() {
-            incoming(&consumer, &h, &v);
+        while let Ok((h, v, grant)) = rx.recv() {
+            incoming(&consumer, &h, &v, grant.as_deref());
         }
     });
     std::thread::spawn(move || loop {
@@ -264,8 +265,8 @@ pub fn listen_plugins(app: AppHandle, events: mpsc::Receiver<Event>) {
                 crate::publish_tray(&s);
                 let _ = app.emit("plugins-changed", s.plugins.snapshot().0);
             }
-            Ok(Event::Incoming(h, v)) => {
-                if tx.try_send((h.clone(), v)).is_err() {
+            Ok(Event::Incoming(h, v, grant)) => {
+                if tx.try_send((h.clone(), v, grant)).is_err() {
                     s.plugins.warn(&h);
                 }
             }

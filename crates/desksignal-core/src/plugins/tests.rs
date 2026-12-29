@@ -105,3 +105,14 @@ fn scoped_rows() {
     storage::delete(&db).unwrap();
     assert!(storage::recent(&db, 1).unwrap().is_empty());
 }
+
+#[test]
+fn delayed_event_never_inherits_a_new_grant() {
+    let view = View {
+        grant: Some("new".into()),
+        ..Default::default()
+    };
+    assert_eq!(view.retained_grant(None), None);
+    assert_eq!(view.retained_grant(Some("old")), None);
+    assert_eq!(view.retained_grant(Some("new")), Some("new"));
+}

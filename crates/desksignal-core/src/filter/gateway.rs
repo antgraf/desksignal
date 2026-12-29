@@ -41,6 +41,10 @@ impl Evaluator for GatewayEvaluator {
     }
 
     fn evaluate(&self, state: &Value) -> Result<Evaluation> {
+        self.evaluate_authorized(state, &|| true)
+    }
+
+    fn evaluate_authorized(&self, state: &Value, allowed: &dyn Fn() -> bool) -> Result<Evaluation> {
         let key = self.api_key()?;
         let evaluate_body = json!({
             "model": JEV_MODEL,
@@ -48,7 +52,7 @@ impl Evaluator for GatewayEvaluator {
             "questions": questions(),
             "providerOptions": { "gateway": { "zeroDataRetention": true } }
         });
-        match post_json(&self.evaluate_url, &key, &evaluate_body) {
+        match post_json(&self.evaluate_url, &key, &evaluate_body, allowed) {
             Ok(response) => parse_evaluate(&response),
             Err(EvaluateError::Gone) => {
                 let decisions_body = json!({
@@ -73,7 +77,7 @@ impl Evaluator for GatewayEvaluator {
                     ],
                     "providerOptions": { "gateway": { "zeroDataRetention": true } }
                 });
-                let response = post_json(&self.decisions_url, &key, &decisions_body)
+                let response = post_json(&self.decisions_url, &key, &decisions_body, allowed)
                     .map_err(|_| Error::msg("Jev is unavailable."))?;
                 parse_decisions(&response)
             }
@@ -87,12 +91,20 @@ enum EvaluateError {
     Failed,
 }
 
-fn post_json(url: &str, key: &str, body: &Value) -> std::result::Result<Value, EvaluateError> {
+fn post_json(
+    url: &str,
+    key: &str,
+    body: &Value,
+    allowed: &dyn Fn() -> bool,
+) -> std::result::Result<Value, EvaluateError> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|_| EvaluateError::Failed)?;
+    if !allowed() {
+        return Err(EvaluateError::Failed);
+    }
     let response = client
         .post(url)
         .bearer_auth(key)
@@ -183,4 +195,40 @@ pub fn has_gateway_key(secrets: &dyn SecretStore) -> Result<bool> {
     Ok(secrets
         .get(GATEWAY_SECRET)?
         .is_some_and(|value| !value.trim().is_empty()))
+}
+
+#[cfg(test)]
+#[test]
+fn revocation_blocks_fallback_request() {
+    use std::{
+        cell::Cell,
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0; 8192];
+        let _ = stream.read(&mut buf).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let secrets = Arc::new(crate::MemoryPorts::default());
+    save_gateway_key(secrets.as_ref(), "fake").unwrap();
+    let evaluator = GatewayEvaluator {
+        secrets,
+        evaluate_url: url.clone(),
+        decisions_url: url,
+    };
+    let calls = Cell::new(0);
+    assert!(evaluator
+        .evaluate_authorized(&json!({}), &|| {
+            calls.set(calls.get() + 1);
+            calls.get() == 1
+        })
+        .is_err());
+    server.join().unwrap();
+    assert_eq!(calls.get(), 2);
 }

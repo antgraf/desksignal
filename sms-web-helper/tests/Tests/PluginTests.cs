@@ -26,6 +26,19 @@ public class PluginTests
     }
 
     [Fact]
+    public void DefaultSlotCannotControlNumberedAccount()
+    {
+        var plugin = PluginSession.Accept(Hello()["params"]!.AsObject())!;
+        const string other = "https://messages.google.com/web/u/1/conversations";
+        var page = new JsonObject { ["event"]="state", ["state"]="ready", ["accountPath"]="/web",
+            ["epoch"]=plugin.BeginDocument(), ["context"]="one" };
+        Assert.True(plugin.Observe(page,NavigationPolicy.StartUrl,()=>{}));
+        var status = plugin.Encode(new JsonObject { ["state"]="ready" })!;
+        Assert.False(plugin.Prepare(2,"sign_out",status,other));
+        Assert.False(plugin.Observe(page,other,()=>{}));
+    }
+
+    [Fact]
     public void ReusedSlotCannotAuthorizeOldSession()
     {
         var plugin = PluginSession.Accept(Hello()["params"]!.AsObject())!;

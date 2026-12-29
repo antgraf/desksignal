@@ -204,12 +204,17 @@ impl FilterEngine {
         }
     }
 
-    pub fn evaluate_plugin(&self, sender: &str, body: &str) -> Result<String> {
+    pub fn evaluate_plugin(
+        &self,
+        sender: &str,
+        body: &str,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<String> {
         if self.backend() == "local" {
             return Err(crate::Error::msg("Local classifier unavailable"));
         }
         let state = json!({"channel":"sms","from":redact_text(sender),"subject":"","text":redact_for_classifier("",body)});
-        Ok(apply_thresholds(&self.evaluator.evaluate(&state)?).into())
+        Ok(apply_thresholds(&self.evaluator.evaluate_authorized(&state, allowed)?).into())
     }
 
     pub fn retry_queue(&self, db: &Mutex<Connection>) -> Result<u32> {

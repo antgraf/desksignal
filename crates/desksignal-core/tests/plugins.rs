@@ -24,7 +24,7 @@ fn optional_real_pipes() {
     let registry = Registry::start(&root, tx);
     let mut incoming = None;
     for _ in 0..5 {
-        if let Event::Incoming(h, _) = rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        if let Event::Incoming(h, _, None) = rx.recv_timeout(Duration::from_secs(10)).unwrap() {
             incoming = Some(h)
         }
     }

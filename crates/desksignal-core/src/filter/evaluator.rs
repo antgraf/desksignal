@@ -14,6 +14,12 @@ pub struct Evaluation {
 pub trait Evaluator: Send + Sync {
     fn kind(&self) -> &'static str;
     fn evaluate(&self, state: &Value) -> Result<Evaluation>;
+    fn evaluate_authorized(&self, state: &Value, allowed: &dyn Fn() -> bool) -> Result<Evaluation> {
+        if !allowed() {
+            return Err(crate::Error::msg("Sharing revoked."));
+        }
+        self.evaluate(state)
+    }
 }
 
 /// Cloud default: TypeSafe Jev through Vercel AI Gateway.
@@ -25,7 +31,8 @@ pub const SILENCE_NOISE: f64 = 0.80;
 pub const SILENCE_CHOICE: f64 = 0.75;
 
 pub fn apply_thresholds(evaluation: &Evaluation) -> &'static str {
-    let silence_choice = evaluation.action == "silence" && evaluation.action_probability >= SILENCE_CHOICE;
+    let silence_choice =
+        evaluation.action == "silence" && evaluation.action_probability >= SILENCE_CHOICE;
     let noisy = evaluation.noise_probability >= SILENCE_NOISE && evaluation.action != "important";
     if silence_choice || noisy {
         "silence"
