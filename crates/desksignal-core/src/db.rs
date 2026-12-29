@@ -153,13 +153,24 @@ pub fn open_database(path: &Path) -> Result<Connection> {
         )?;
     }
     // Builds that already recorded schema 4 may still lack the queue cache key.
-    add_column(&conn, "classifier_queue", "cache_key", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(
+        &conn,
+        "classifier_queue",
+        "cache_key",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    conn.execute_batch(include_str!("plugins/storage.sql"))?;
     Ok(conn)
 }
 
 fn migrate_v4(conn: &Connection) -> Result<()> {
     add_column(conn, "sms_events", "otp", "TEXT")?;
-    add_column(conn, "sms_events", "action", "TEXT NOT NULL DEFAULT 'notify'")?;
+    add_column(
+        conn,
+        "sms_events",
+        "action",
+        "TEXT NOT NULL DEFAULT 'notify'",
+    )?;
     add_column(conn, "sms_events", "classified_action", "TEXT")?;
     add_column(conn, "sms_events", "filter_source", "TEXT")?;
     add_column(conn, "inbox_messages", "classified_action", "TEXT")?;
@@ -185,7 +196,12 @@ fn migrate_v4(conn: &Connection) -> Result<()> {
             UNIQUE(channel, message_key)
         );",
     )?;
-    add_column(conn, "classifier_queue", "cache_key", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(
+        conn,
+        "classifier_queue",
+        "cache_key",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
     Ok(())
 }
 
@@ -195,7 +211,10 @@ fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Resul
         .query_map([], |row| row.get(1))?
         .collect::<std::result::Result<_, _>>()?;
     if !names.iter().any(|name| name == column) {
-        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"), [])?;
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"),
+            [],
+        )?;
     }
     Ok(())
 }

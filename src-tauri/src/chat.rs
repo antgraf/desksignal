@@ -14,29 +14,8 @@ fn settings_of(state: &AppState) -> Result<Settings, String> {
         .map_err(|_| "Settings are unavailable.".to_string())
 }
 
-fn resolve_account_path(
-    state: &AppState,
-    account_path: &str,
-    conversation_id: &str,
-) -> Result<String, String> {
-    if !account_path.trim().is_empty() {
-        return Ok(account_path.trim().to_string());
-    }
-    let matches: Vec<_> = state
-        .helper
-        .list_conversations(50)
-        .map_err(|err| err.to_string())?
-        .into_iter()
-        .filter(|conversation| conversation.conversation_id == conversation_id)
-        .collect();
-    match matches.as_slice() {
-        [conversation] => Ok(conversation.account_path.clone()),
-        [] => Err("That conversation is not available. Open it in DeskSignal and send from there.".into()),
-        _ => Err("More than one account has that conversation. Open it in DeskSignal and send from there.".into()),
-    }
-}
-
 fn snapshot(state: &AppState) -> Result<AssistantSnapshot, String> {
+    state.sync_chat();
     let settings = settings_of(state)?;
     state
         .assistant
@@ -65,6 +44,7 @@ pub fn assistant_save_key(
     key: String,
 ) -> Result<AssistantSnapshot, String> {
     let _guard = crate::settings::lock_configuration(&state)?;
+    state.invalidate_sharing();
     save_chat_key(state.secrets.as_ref(), &key).map_err(|err| err.to_string())?;
     snapshot(&state)
 }
@@ -72,6 +52,7 @@ pub fn assistant_save_key(
 #[tauri::command]
 pub fn assistant_clear_key(state: State<AppState>) -> Result<AssistantSnapshot, String> {
     let _guard = crate::settings::lock_configuration(&state)?;
+    state.invalidate_sharing();
     clear_chat_key(state.secrets.as_ref()).map_err(|err| err.to_string())?;
     snapshot(&state)
 }
@@ -99,10 +80,41 @@ pub async fn assistant_ask(app: AppHandle, text: String) -> Result<AssistantSnap
                 .assistant_mail(&db, 20)
                 .map_err(|err| err.to_string())?
         };
-        state
-            .assistant
-            .ask(&state.db, &mail, state.calendar.as_ref(), &settings, &text)
-            .map_err(|err| err.to_string())
+        let authority = state.plugins.authority();
+        state.sync_chat();
+        let mut texts = desksignal_core::TextAccess::default();
+        let mut targets = vec![];
+        for v in state.plugins.snapshot().1.into_iter().filter(|v| v.chat) {
+            let Some(h) = v.connection_handle else {
+                continue;
+            };
+            let events = state.scoped(&h, |db, c, _| {
+                desksignal_core::plugins::storage::recent(db, c)
+            })?;
+            texts.events.get_or_insert_with(Vec::new).extend(events);
+            if let Some((id, name, key)) = state.plugins.selected(&h) {
+                targets.push((h, id, format!("{} · {}", v.name, name), key));
+            }
+        }
+        if let Some(events) = texts.events.as_mut() {
+            events.sort_by(|a, b| b.id.cmp(&a.id));
+        }
+        if targets.len() == 1 {
+            texts.target = targets.pop();
+        }
+        let result = state.assistant.ask(
+            &texts,
+            || state.plugins.authority() == authority,
+            &mail,
+            state.calendar.as_ref(),
+            &settings,
+            &text,
+        );
+        if state.plugins.authority() != authority {
+            state.assistant.clear();
+            return Err("Sharing changed.".into());
+        }
+        result.map_err(|e| e.to_string())
     })
     .await
     .map_err(|_| "The assistant worker stopped.".to_string())?
@@ -138,25 +150,31 @@ pub async fn assistant_confirm_sms(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _guard = crate::settings::lock_configuration(&state)?;
-        let (account_path, conversation_id, text) = state
+        state.sync_chat();
+        let (handle, selection, conversation_id, text) = state
             .assistant
             .pending_sms(&id)
             .map_err(|err| err.to_string())?;
-        let account_path = resolve_account_path(&state, &account_path, &conversation_id)?;
-        // One attempt only. An `unknown` result is not sent again here.
+        state.assistant.dismiss(&id).map_err(|e| e.to_string())?;
+        if !state
+            .plugins
+            .selected(&handle)
+            .is_some_and(|(thread, _, key)| thread == conversation_id && key == selection)
+        {
+            return Err("Selection changed. Open the conversation again.".into());
+        }
         let result = state
-            .helper
-            .send(&account_path, &conversation_id, &text)
-            .map_err(|err| err.to_string())?;
-        let note = if result.status == "unknown" {
+            .plugins
+            .send(&handle, &conversation_id, &selection, &text)?;
+        let note = if result == "unknown" {
             "Not confirmed. It may have been sent. Check the conversation before sending again."
                 .to_string()
         } else {
-            format!("Send status: {}.", result.status)
+            format!("Send status: {}.", result)
         };
         state
             .assistant
-            .finish_sms(&id, &note)
+            .record_send(&note)
             .map_err(|err| err.to_string())?;
         snapshot(&state)
     })

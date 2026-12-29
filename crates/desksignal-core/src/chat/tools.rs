@@ -7,11 +7,15 @@ use serde_json::{json, Value};
 use super::provider::ToolSpec;
 use crate::calendar::{CalendarEvent, CalendarProvider, NewCalendarEvent};
 use crate::error::{Error, Result};
-use crate::events::{list_sms_events, StoredSmsEvent};
+use crate::events::StoredSmsEvent;
 use crate::filter::redact_for_classifier;
 use crate::mail::StoredMailMessage;
-use rusqlite::Connection;
-use std::sync::Mutex;
+#[derive(Default)]
+pub struct TextAccess {
+    pub events: Option<Vec<StoredSmsEvent>>,
+    // Connection handle, conversation, visible recipient, selection nonce.
+    pub target: Option<(String, String, String, String)>,
+}
 
 const MAIL_LIMIT: u32 = 12;
 const SMS_LIMIT: u32 = 12;
@@ -42,7 +46,9 @@ pub enum PendingAction {
     SendSms {
         id: String,
         conversation_id: String,
-        account_path: String,
+        handle: String,
+        recipient: String,
+        selection: String,
         text: String,
     },
 }
@@ -92,15 +98,13 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ),
         spec(
             "propose_sms_reply",
-            "Propose an SMS reply. DeskSignal sends it only after the user confirms in the UI. Never send automatically.",
+            "Propose an SMS reply only to the user-selected thread. DeskSignal sends it only after the user confirms in the UI. Never send automatically.",
             json!({
                 "type": "object",
                 "properties": {
-                    "conversationId": { "type": "string" },
-                    "accountPath": { "type": "string" },
                     "text": { "type": "string" }
                 },
-                "required": ["conversationId", "text"]
+                "required": ["text"]
             }),
         ),
     ]
@@ -117,7 +121,7 @@ fn spec(name: &str, description: &str, parameters: Value) -> ToolSpec {
 pub fn execute_tool(
     name: &str,
     arguments: &str,
-    db: &Mutex<Connection>,
+    texts: &TextAccess,
     mail: &[StoredMailMessage],
     calendar: &dyn CalendarProvider,
     next_id: &str,
@@ -134,18 +138,18 @@ pub fn execute_tool(
             surfaced: None,
         }),
         "list_recent_sms" => Ok(ToolOutcome {
-            model_result: list_sms(db, limit_of(&args, SMS_LIMIT))?,
+            model_result: list_sms(texts, limit_of(&args, SMS_LIMIT))?,
             pending: None,
             surfaced: None,
         }),
-        "surface_otp" | "copy_otp" => surface_otp(db, mail),
+        "surface_otp" | "copy_otp" => surface_otp(texts, mail),
         "list_calendar_events" => Ok(ToolOutcome {
             model_result: list_events(calendar, limit_of(&args, CALENDAR_LIMIT))?,
             pending: None,
             surfaced: None,
         }),
         "create_calendar_event" => propose_event(&args, next_id),
-        "propose_sms_reply" | "send_sms" => propose_sms(&args, next_id),
+        "propose_sms_reply" | "send_sms" => propose_sms(&args, next_id, texts),
         other => Err(Error::msg(format!("Unknown tool {other}."))),
     }
 }
@@ -180,14 +184,16 @@ fn list_mail(mail: &[StoredMailMessage], limit: u32) -> String {
     json!({ "messages": rows }).to_string()
 }
 
-fn list_sms(db: &Mutex<Connection>, limit: u32) -> Result<String> {
-    let conn = db.lock().expect("database lock");
-    let rows: Vec<Value> = list_sms_events(&conn, limit)?
-        .into_iter()
+fn list_sms(texts: &TextAccess, limit: u32) -> Result<String> {
+    let rows: Vec<Value> = texts
+        .events
+        .as_ref()
+        .ok_or_else(|| Error::msg("Tool unavailable."))?
+        .iter()
+        .take(limit as usize)
         .map(|event| {
             json!({
                 "id": event.id,
-                "conversationId": event.conversation_id,
                 "sender": redact(&event.sender),
                 "body": redact(&event.body),
                 "action": event.action,
@@ -218,8 +224,8 @@ fn event_json(event: &CalendarEvent) -> Value {
     })
 }
 
-fn surface_otp(db: &Mutex<Connection>, mail: &[StoredMailMessage]) -> Result<ToolOutcome> {
-    if let Some(found) = latest_otp(db, mail)? {
+fn surface_otp(texts: &TextAccess, mail: &[StoredMailMessage]) -> Result<ToolOutcome> {
+    if let Some(found) = latest_otp(texts, mail)? {
         let sender = redact(&found.sender);
         return Ok(ToolOutcome {
             model_result: format!(
@@ -236,11 +242,8 @@ fn surface_otp(db: &Mutex<Connection>, mail: &[StoredMailMessage]) -> Result<Too
     })
 }
 
-fn latest_otp(db: &Mutex<Connection>, mail: &[StoredMailMessage]) -> Result<Option<SurfacedOtp>> {
-    let sms = {
-        let conn = db.lock().expect("database lock");
-        list_sms_events(&conn, 40)?
-    };
+fn latest_otp(texts: &TextAccess, mail: &[StoredMailMessage]) -> Result<Option<SurfacedOtp>> {
+    let sms = texts.events.clone().unwrap_or_default();
     let sms_hit = sms.into_iter().find_map(sms_otp);
     let mail_hit = mail.iter().find_map(mail_otp);
     Ok(match (sms_hit, mail_hit) {
@@ -321,15 +324,15 @@ fn propose_event(args: &Value, id: &str) -> Result<ToolOutcome> {
     })
 }
 
-fn propose_sms(args: &Value, id: &str) -> Result<ToolOutcome> {
-    let conversation_id = string_arg(args, "conversationId");
-    let account_path = string_arg(args, "accountPath");
-    let text = string_arg(args, "text");
-    if conversation_id.trim().is_empty() {
-        return Err(Error::msg(
-            "Choose a conversation before proposing a reply.",
-        ));
+fn propose_sms(args: &Value, id: &str, texts: &TextAccess) -> Result<ToolOutcome> {
+    let (handle, conversation_id, recipient, selection) = texts
+        .target
+        .clone()
+        .ok_or_else(|| Error::msg("Tool unavailable."))?;
+    if args.get("accountPath").is_some() || args.get("conversationId").is_some() {
+        return Err(Error::msg("Use the selected thread."));
     }
+    let text = string_arg(args, "text");
     if text.trim().is_empty() {
         return Err(Error::msg("Enter a reply before proposing it."));
     }
@@ -340,7 +343,9 @@ fn propose_sms(args: &Value, id: &str) -> Result<ToolOutcome> {
         pending: Some(PendingAction::SendSms {
             id: id.into(),
             conversation_id,
-            account_path,
+            handle,
+            recipient,
+            selection,
             text,
         }),
         surfaced: None,

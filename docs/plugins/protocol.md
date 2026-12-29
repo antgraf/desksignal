@@ -1,6 +1,6 @@
 # Plugin contract v1
 
-This is a proposed specification. **Must** marks behavior required for interoperability. Both peers implement the same selection and validation rules. Schema paths below are relative to this directory. Names and IDs are case-sensitive. All examples are synthetic.
+**Must** marks behavior required for interoperability. Both peers implement the same selection and validation rules. Schema paths below are relative to this directory. Names and IDs are case-sensitive. All examples are synthetic.
 
 ## 1. Package and trust
 

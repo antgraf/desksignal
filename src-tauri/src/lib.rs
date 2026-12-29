@@ -1,21 +1,21 @@
 mod chat;
 mod filter;
 mod mail;
+mod plugins;
+use desksignal_core::plugins::Registry;
+use plugins::*;
 mod platform;
 mod settings;
 
-use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use desksignal_core::{
     app_data_dir, create_with_reminder, database_path, fire_due_reminders, list_reminders,
-    list_sms_events, load_oauth_client, resolve_helper_path,
-    schedule_event_reminder, utc_now_rfc3339, AssistantRuntime, Autostart, CalendarCreation,
-    CalendarEvent, CalendarProvider, CalendarReminder, Conversation, FilterEngine, GoogleCalendar,
-    GoogleEndpoints, HelperEvent, HelperSnapshot, HelperSupervisor, MailRuntime, NewCalendarEvent,
-    Notifier, SendResult, Settings, SettingsManager, SmsMessage, SmsStorage, StoredSmsEvent, Tray,
-    SETTINGS_SCHEMA,
+    load_oauth_client, schedule_event_reminder, utc_now_rfc3339, AssistantRuntime, Autostart,
+    CalendarCreation, CalendarEvent, CalendarProvider, CalendarReminder, FilterEngine,
+    GoogleCalendar, GoogleEndpoints, MailRuntime, NewCalendarEvent, Notifier, Settings,
+    SettingsManager, Tray, SETTINGS_SCHEMA,
 };
 use rusqlite::Connection;
 use tauri::menu::{Menu, MenuItem};
@@ -33,8 +33,9 @@ pub(crate) struct AppState {
     configuration: Mutex<()>,
     pub(crate) db: Mutex<Connection>,
     pub(crate) settings: Arc<Mutex<SettingsManager>>,
-    helper: HelperSupervisor,
-    sms_storage: SmsStorage,
+    plugins: Registry,
+    config_revision: AtomicU64,
+    chat_revision: Mutex<u64>,
     tray: TauriTray,
     autostart: TauriAutostart,
     pub(crate) notifier: TauriNotifier,
@@ -60,24 +61,12 @@ struct Snapshot {
     schema: &'static serde_json::Value,
     settings_warnings: Vec<String>,
     settings: Settings,
-    helper: HelperSnapshot,
+    plugins: Vec<desksignal_core::plugins::View>,
+    plugins_revision: u64,
+    config_revision: u64,
+    chat_destination: Option<String>,
     launch_at_login: bool,
     data_dir: String,
-    events: Vec<StoredSmsEvent>,
-    sms_storage_warning: Option<String>,
-}
-
-fn current_exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(PathBuf::from)
-}
-
-fn locate_helper(settings: &Settings) -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok();
-    resolve_helper_path(
-        settings.helper_override(),
-        current_exe_dir().as_deref(),
-        cwd.as_deref(),
-    )
 }
 
 fn show_main(app: &AppHandle) {
@@ -89,16 +78,29 @@ fn show_main(app: &AppHandle) {
 }
 
 fn publish_tray(state: &AppState) {
-    let label = state.helper.snapshot().tray_label;
+    let (_, views) = state.plugins.snapshot();
+    let mut label = "DeskSignal".to_string();
+    for v in views.iter().filter(|v| v.connection_handle.is_some()) {
+        label.push_str(&format!(" · {}", v.name));
+    }
+    label = label.chars().take(60).collect();
     let _ = state.tray.set_status(&label);
 }
 
 #[tauri::command]
 fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
-    let (settings, settings_warnings) = state
+    let (settings, settings_warnings, config_revision) = state
         .settings
         .lock()
-        .map(|m| (m.current.clone(), m.warnings.clone()))
+        .map(|m| {
+            (
+                m.current.clone(),
+                m.warnings.clone(),
+                state
+                    .config_revision
+                    .load(std::sync::atomic::Ordering::SeqCst),
+            )
+        })
         .map_err(|_| "Settings are unavailable.".to_string())?;
     let launch_at_login = state
         .autostart
@@ -107,86 +109,20 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
     let data_dir = app_data_dir()
         .map(|path| path.display().to_string())
         .unwrap_or_default();
-    let mut sms_storage_warning = state.sms_storage.warning();
-    let events = state
-        .db
-        .lock()
-        .ok()
-        .and_then(|db| list_sms_events(&db, 30).ok())
-        .unwrap_or_else(|| {
-            sms_storage_warning.get_or_insert_with(|| "Incoming history is unavailable.".into());
-            Vec::new()
-        });
+    let (plugins_revision, plugins) = state.plugins.snapshot();
+    let chat_destination = destination(&settings);
     publish_tray(&state);
     Ok(Snapshot {
         settings,
         schema: &SETTINGS_SCHEMA,
         settings_warnings,
-        helper: state.helper.snapshot(),
+        plugins,
+        plugins_revision,
+        config_revision,
+        chat_destination,
         launch_at_login,
         data_dir,
-        events,
-        sms_storage_warning,
     })
-}
-
-#[tauri::command]
-fn refresh_status(state: State<AppState>) -> Result<HelperSnapshot, String> {
-    let snapshot = state
-        .helper
-        .refresh_status()
-        .map_err(|err| err.to_string())?;
-    let _ = state.tray.set_status(&snapshot.tray_label);
-    Ok(snapshot)
-}
-
-#[tauri::command]
-fn show_messages(state: State<AppState>) -> Result<(), String> {
-    state.helper.show().map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-fn hide_messages(state: State<AppState>) -> Result<(), String> {
-    state.helper.hide().map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-fn sign_out_messages(state: State<AppState>) -> Result<(), String> {
-    state.helper.sign_out().map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-fn list_conversations(state: State<AppState>) -> Result<Vec<Conversation>, String> {
-    state
-        .helper
-        .list_conversations(25)
-        .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-fn list_messages(
-    state: State<AppState>,
-    account_path: String,
-    conversation_id: String,
-) -> Result<Vec<SmsMessage>, String> {
-    state
-        .helper
-        .list_messages(&account_path, &conversation_id, 25)
-        .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-fn send_reply(
-    state: State<AppState>,
-    account_path: String,
-    conversation_id: String,
-    text: String,
-) -> Result<SendResult, String> {
-    // One attempt only. An `unknown` result is returned to the UI and is not sent again here.
-    state
-        .helper
-        .send(&account_path, &conversation_id, &text)
-        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -195,7 +131,8 @@ fn test_notification(state: State<AppState>) -> Result<(), String> {
         .settings
         .lock()
         .map_err(|_| "Settings are unavailable.".to_string())?
-        .current.clone();
+        .current
+        .clone();
     if !settings.notifications_enabled {
         return Err("Notifications are turned off in settings.".into());
     }
@@ -244,7 +181,10 @@ fn save_calendar_client(
     client_id: String,
     client_secret: String,
 ) -> Result<(), String> {
-    state.calendar.save_client(&client_id, &client_secret).map_err(|err| err.to_string())
+    state
+        .calendar
+        .save_client(&client_id, &client_secret)
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -337,42 +277,9 @@ fn start_reminder_loop(app: AppHandle) {
     });
 }
 
-fn stop_helper(app: &AppHandle) {
+fn stop_plugins(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
-        state.helper.shutdown();
-    }
-}
-
-fn handle_helper_event(app: &AppHandle, event: HelperEvent) {
-    let state = app.state::<AppState>();
-    match event {
-        HelperEvent::Message(message) => {
-            let triaged = state.sms_storage.triage(&state.db, &state.filter, &message);
-            let _ = state.filter.retry_queue(&state.db);
-            let notifications = state
-                .settings
-                .lock()
-                .map(|m| m.current.notifications_enabled)
-                .unwrap_or(false);
-            if let Ok(Some(event)) = triaged {
-                let action = state
-                    .db
-                    .lock()
-                    .ok()
-                    .and_then(|db| desksignal_core::list_sms_events(&db, 50).ok())
-                    .and_then(|events| events.into_iter().find(|row| row.id == event.id))
-                    .map(|row| row.action)
-                    .unwrap_or(event.action);
-                if notifications && action != "silence" {
-                    // The notification shows the sender and text. Message text is not written to logs.
-                    let _ = state.notifier.notify(&message.from, &message.text);
-                }
-            }
-        }
-        HelperEvent::State(_) | HelperEvent::Fatal(_) | HelperEvent::Stopped => {
-            publish_tray(&state)
-        }
-        HelperEvent::Warning { .. } => {}
+        state.plugins.shutdown();
     }
 }
 
@@ -389,34 +296,32 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir).map_err(|err| err.to_string())?;
             let db = desksignal_core::open_database(&database_path(&data_dir))
                 .map_err(|err| err.to_string())?;
-            let mut manager = SettingsManager::open(&data_dir, &db).map_err(|err| err.to_string())?;
+            let mut manager =
+                SettingsManager::open(&data_dir, &db).map_err(|err| err.to_string())?;
             let handle = app.handle().clone();
             let autostart = TauriAutostart::new(handle.clone());
             manager.initialize_startup(&autostart);
             let settings = manager.current.clone();
 
-            let (event_tx, event_rx) = mpsc::channel::<HelperEvent>();
-
+            let (event_tx, event_rx) = std::sync::mpsc::sync_channel(256);
+            let plugins = if plugins::elevated() {
+                Registry::default()
+            } else {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|f| {
+                        f.parent()
+                            .map(|dir| Registry::start(&dir.join("plugins"), event_tx))
+                    })
+                    .unwrap_or_default()
+            };
             let settings_handle = Arc::new(Mutex::new(manager));
-            let settings_lookup = Arc::clone(&settings_handle);
-            let helper = HelperSupervisor::start_with_events(
-                move || {
-                    let settings = settings_lookup.lock().ok()?.current.clone();
-                    locate_helper(&settings)
-                },
-                vec!["--stdio".into()],
-                move |event| {
-                    let _ = event_tx.send(event);
-                },
-            );
 
             let show = MenuItem::with_id(app, "show", "Open DeskSignal", true, None::<&str>)?;
             let assistant =
                 MenuItem::with_id(app, "assistant", "Open assistant", true, None::<&str>)?;
-            let sign_in =
-                MenuItem::with_id(app, "sign-in", "Open Google Messages", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &assistant, &sign_in, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &assistant, &quit])?;
             let icon = app.default_window_icon().cloned();
             let mut tray = TrayIconBuilder::with_id("main")
                 .menu(&menu)
@@ -427,14 +332,8 @@ pub fn run() {
                     "assistant" => {
                         let _ = chat::show_assistant_window(app);
                     }
-                    "sign-in" => {
-                        show_main(app);
-                        if let Some(state) = app.try_state::<AppState>() {
-                            let _ = state.helper.show();
-                        }
-                    }
                     "quit" => {
-                        stop_helper(app);
+                        stop_plugins(app);
                         app.exit(0);
                     }
                     _ => {}
@@ -465,8 +364,9 @@ pub fn run() {
                 configuration: Mutex::new(()),
                 db: Mutex::new(db),
                 settings: settings_handle,
-                helper,
-                sms_storage: SmsStorage::default(),
+                plugins,
+                config_revision: AtomicU64::new(1),
+                chat_revision: Mutex::new(0),
                 tray: TauriTray::new(handle.clone()),
                 autostart,
                 notifier: TauriNotifier::new(handle.clone()),
@@ -479,12 +379,7 @@ pub fn run() {
             publish_tray(&state);
             app.manage(state);
             // Startup events queue until the database and notifier are ready.
-            let event_app = handle.clone();
-            std::thread::spawn(move || {
-                while let Ok(event) = event_rx.recv() {
-                    handle_helper_event(&event_app, event);
-                }
-            });
+            listen_plugins(handle.clone(), event_rx);
             start_reminder_loop(handle.clone());
             mail::start_poll(handle);
 
@@ -511,10 +406,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             settings::get_theme,
-            refresh_status,
-            show_messages,
-            hide_messages,
-            sign_out_messages,
+            plugin_control,
+            plugin_data,
+            plugin_sharing,
+            delete_plugin_data,
+            sms_one_click_rule,
+            sms_delete_rule,
             list_conversations,
             list_messages,
             send_reply,
@@ -545,9 +442,6 @@ pub fn run() {
             filter::filter_status,
             filter::filter_save_gateway_key,
             filter::filter_clear_gateway_key,
-            filter::sms_list_rules,
-            filter::sms_one_click_rule,
-            filter::sms_delete_rule,
             chat::assistant_snapshot,
             chat::assistant_save_key,
             chat::assistant_clear_key,
@@ -562,7 +456,7 @@ pub fn run() {
         .expect("DeskSignal failed to start")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                stop_helper(app);
+                stop_plugins(app);
             }
         });
 }

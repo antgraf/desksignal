@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('setup', 'build', 'test')][string]$Action)
+param([Parameter(Mandatory)][ValidateSet('setup', 'build', 'test', 'plugin-setup', 'plugin-build', 'plugin-test')][string]$Action)
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot)
@@ -100,9 +100,7 @@ switch ($Action) {
         . "$PSScriptRoot\setup-windows.ps1"
         Invoke-Checked npm.cmd ci
         Invoke-Checked npm.cmd ci --prefix ui
-        Invoke-Checked npm.cmd ci --prefix sms-web-helper/page
         Invoke-Checked cargo.exe fetch --locked --target $env:CARGO_BUILD_TARGET
-        Invoke-Checked dotnet.exe restore sms-web-helper/DeskSignal.Messages.slnx
         Write-Host 'Setup complete. Run build.bat, test.bat or run.bat.'
     }
     build {
@@ -128,27 +126,28 @@ switch ($Action) {
         Invoke-Checked npm.cmd run build '--' --config scripts/tauri-prebuilt-ui.json --target $env:CARGO_BUILD_TARGET --no-bundle '--' --locked
         if (!(Test-Path "$outputDir/desksignal.exe")) { throw "Missing $outputDir/desksignal.exe." }
 
-        $helper = @(Get-BuildFiles sms-web-helper) + (dotnet.exe --version)
-        # dotnet test --no-build relies on the generated Test SDK imports for discovery.
-        $outputs = @(
-            "$outputDir/desksignal-messages.exe"
-            'sms-web-helper/*/*/bin/Release'
-            'sms-web-helper/tests/Tests/obj/*.nuget.g.*'
-            'sms-web-helper/tests/Tests/obj/project.assets.json'
-        )
-        Invoke-IncrementalBuild 'Messages' $helper $outputs {
-            Invoke-Checked dotnet.exe build sms-web-helper/DeskSignal.Messages.slnx -c Release
-            Invoke-Checked dotnet.exe publish sms-web-helper/src/Helper -c Release -r win-x64 --self-contained true `
-                /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:DebugType=none `
-                -o sms-web-helper/dist/desksignal-messages
-            Copy-Item sms-web-helper/dist/desksignal-messages/desksignal-messages.exe $outputDir
+    }
+    plugin-setup {
+        if (!(Get-Command dotnet.exe -ErrorAction SilentlyContinue) -or !(dotnet.exe --list-sdks | Select-String '^10\.')) {
+            Invoke-Checked winget.exe install --id Microsoft.DotNet.SDK.10 --exact --source winget
         }
+        Invoke-Checked npm.cmd ci --prefix sms-web-helper/page
+        Invoke-Checked dotnet.exe restore sms-web-helper/DeskSignal.Messages.slnx
+    }
+    plugin-build {
+        $stage = Join-Path $env:CARGO_TARGET_DIR ("publish-" + [Guid]::NewGuid().ToString("N"))
+        Invoke-Checked dotnet.exe publish sms-web-helper/src/Helper -c Release -r win-x64 --self-contained true `
+            /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:DebugType=none -o $stage
+        & "$PSScriptRoot/package-windows.ps1" -PluginDir $stage
+    }
+    plugin-test {
+        Invoke-Checked dotnet.exe test sms-web-helper/DeskSignal.Messages.slnx -c Release
+        $env:CHROME_PATH = Find-Chrome
+        Invoke-Checked npm.cmd test --prefix sms-web-helper/page
     }
     test {
         Invoke-Checked cargo.exe test --locked --package desksignal-core
-        Invoke-Checked dotnet.exe test sms-web-helper/tests/Tests -c Release --no-build
         $env:CHROME_PATH = Find-Chrome
         Invoke-Checked node.exe --test ui/test/desktop.test.js
-        Invoke-Checked npm.cmd test --prefix sms-web-helper/page
     }
 }

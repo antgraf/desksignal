@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Windows M6 zip: DeskSignal.exe plus the Messages helper.
+# Builds the Windows M6 zip: standalone DeskSignal.exe.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -23,26 +23,15 @@ if [[ -f "$loader" ]]; then
   cp "$loader" "$out/WebView2Loader.dll"
 fi
 
-helper_src="${DESKSIGNAL_HELPER_EXE:-}"
-if [[ -z "$helper_src" && -f "$root/sms-web-helper/dist/desksignal-messages/desksignal-messages.exe" ]]; then
-  helper_src="$root/sms-web-helper/dist/desksignal-messages/desksignal-messages.exe"
-fi
-if [[ -z "$helper_src" || ! -f "$helper_src" ]]; then
-  echo "Messages helper exe not found. Build sms-web-helper or set DESKSIGNAL_HELPER_EXE." >&2
-  exit 1
-fi
-cp "$helper_src" "$out/desksignal-messages.exe"
-cp "$root/docs/m6-windows-test.md" "$out/README.md"
-
 python3 - <<PY
-import zipfile
+import zipfile, tomllib
 from pathlib import Path
 out = Path("$out")
-archive = Path("$root/dist/desksignal-m6-win-x64.zip")
+release = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+archive = Path("$root/dist") / f"DeskSignal-{release}-win-x64.zip"
 with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-    for name in ("DeskSignal.exe", "desksignal-messages.exe", "WebView2Loader.dll", "README.md"):
-        path = out / name
-        if path.is_file():
-            zf.write(path, name)
+    for name in ("DeskSignal.exe", "WebView2Loader.dll"):
+        if (out / name).is_file():
+            zf.write(out / name, name)
+print(archive)
 PY
-echo "wrote $root/dist/desksignal-m6-win-x64.zip"

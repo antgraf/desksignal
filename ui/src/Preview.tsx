@@ -8,13 +8,13 @@ type Reading = { id: string; order: Item[]; scroll: number; reply: boolean };
 type Layer = "menu" | "details";
 const suggestion = "Would 15:30 work instead?";
 
-export function Preview({ exit }: { exit: (settings: boolean) => void }) {
+export function Preview({ exit, texts }: { texts: boolean; exit: (settings: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const center = useRef<HTMLElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [layer, setLayer] = useState<Layer>();
-  const [mailbox, setMailbox] = useState(messages);
+  const [mailbox, setMailbox] = useState(() => messages.filter(m => texts || m.source !== "Text"));
   const [scope, setScope] = useState("today");
   const [query, setQuery] = useState("");
   const [oldest, setOldest] = useState(false);

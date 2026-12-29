@@ -37,7 +37,9 @@
   const LIST_FALLBACK_DELAY_MS = 2_500;
   const DUPLICATE_WINDOW_MS = 15_000;
 
-  const post = message => host.postMessage(message);
+  let epoch, slot, context, activeContext;
+  const post = message => host.postMessage(epoch
+    ? { ...message, epoch, context, accountPath: basePath() } : message);
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const squash = text => (text ?? '').replace(/[\s\u200b\u00a0]+/g, ' ').trim();
   const textOf = element => squash(element?.innerText ?? element?.textContent);
@@ -72,8 +74,9 @@
   };
 
   function emitMessage(conversationId, from, text, source) {
+    if (epoch && (slot !== basePath() || state !== 'ready')) return;
     remember({ conversationId, text: squash(text), source });
-    post({ event: 'message', conversationId, from, text, source, receivedAt: new Date().toISOString() });
+    post({ event: 'message', ...(epoch && { eventId: crypto.randomUUID() }), conversationId, from, text, source, receivedAt: new Date().toISOString() });
   }
 
   function onNotification(title, options) {
@@ -148,7 +151,9 @@
       changed = true;
       // Older threads appear as the list scrolls; only unread ones can be new.
       if (!baselineReady || !item.unread || !item.snippet || (!known && scrolling)) continue;
+      const observed = context;
       setTimeout(() => {
+        if (epoch && (observed !== context || item.accountPath !== basePath())) return;
         if (!takeRecent(item.conversationId, item.snippet, 'notification')) {
           emitMessage(item.conversationId, item.name, item.snippet, 'list');
         }
@@ -179,7 +184,13 @@
     let next = detectState();
     if (next) unknownSince = Date.now();
     else next = Date.now() - unknownSince > LAYOUT_TIMEOUT_MS ? 'layout_changed' : state ?? 'loading';
-    if (next === state) return;
+    if (next === state && (!epoch || slot === basePath())) return;
+    if (epoch) {
+      if (slot !== basePath()) { seen.clear(); baselineReady = false; }
+      slot = basePath();
+      context = crypto.randomUUID();
+      recent.length = 0;
+    }
     state = next;
     post({ event: 'state', state });
   }
@@ -188,6 +199,8 @@
 
   const basePath = () => /^\/web(?:\/u\/\d+)?/.exec(location.pathname)?.[0] ?? '/web';
   function requirePath(path) {
+    if (epoch && (activeContext !== context || state !== 'ready' || slot !== basePath()))
+      throw new BridgeError('interrupted', 'Connection changed.');
     if (location.pathname !== path) throw new BridgeError('interrupted', 'The conversation changed during the request.');
   }
 
@@ -521,6 +534,12 @@
 
   let queue = Promise.resolve();
   host.addEventListener('message', ({ data }) => {
+    if (data?.activate) {
+      epoch = data.activate;
+      slot = null;
+      updateState();
+      return;
+    }
     if (data?.input != null) { finishInput(data); return; }
     if (!data || data.id == null || !Object.hasOwn(methods, data.method)) return;
     const accountPath = data.params && Object.hasOwn(data.params, 'accountPath') ? data.params.accountPath : basePath();
@@ -528,8 +547,12 @@
       let interrupted = false;
       try {
         if (state !== 'ready') throw new BridgeError('not_ready', `Google Messages is not ready (${state}).`);
+        activeContext = data.params?.context;
+        if (epoch && (activeContext !== context || epoch !== data.params?.epoch))
+          throw new BridgeError('interrupted', 'Connection changed.');
         if (basePath() !== accountPath) throw new BridgeError('interrupted', 'The Google Messages account path changed.');
         const result = await methods[data.method](data.params ?? {});
+        if (epoch && (activeContext !== context || basePath() !== accountPath)) return;
         interrupted = result.status === 'unknown';
         post({ id: data.id, result });
       } catch (error) {

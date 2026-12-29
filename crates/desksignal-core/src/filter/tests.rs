@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use super::engine::FilterEngine;
+use super::evaluator::GATEWAY_SECRET;
 use super::evaluator::{apply_thresholds, Evaluator};
 use super::fake::{notify_confidently, silence_confidently, silence_uncertain, FakeEvaluator};
-use super::evaluator::GATEWAY_SECRET;
 use super::gateway::{has_gateway_key, save_gateway_key};
 use super::local::LocalClassifier;
 use super::redact::redact_for_classifier;
@@ -165,39 +165,17 @@ fn unavailable_jev_falls_back_to_rules_and_queues() {
 }
 
 #[test]
-fn queued_miss_is_classified_when_jev_returns() {
+fn legacy_text_misses_are_not_retried() {
     let (_dir, db) = db();
     let fake = Arc::new(FakeEvaluator::failing("down"));
     let engine = FilterEngine::with_evaluator(Arc::new(MemoryPorts::default()), fake.clone());
     engine
-        .classify_sms(&db, 11, "Shop", "Weekend sale on shoes", None, &[])
+        .classify_sms(&db, 11, "Shop", "Sale", None, &[])
         .unwrap();
-    assert_eq!(queue_len(&db.lock().unwrap()).unwrap(), 1);
     fake.set_result(Ok(silence_confidently()));
-    // Seed the SMS row so the retry can write the action.
-    db.lock()
-        .unwrap()
-        .execute(
-            "INSERT INTO sms_events (id, conversation_id, sender, body, source, received_at, action, classified_action, filter_source)
-             VALUES (11, 'c', 'Shop', 'Weekend sale on shoes', 'notification', 'now', 'notify', 'notify', 'fallback')",
-            [],
-        )
-        .unwrap();
-    assert_eq!(engine.retry_queue(&db).unwrap(), 1);
-    assert_eq!(queue_len(&db.lock().unwrap()).unwrap(), 0);
-    let action: String = db
-        .lock()
-        .unwrap()
-        .query_row("SELECT action FROM sms_events WHERE id = 11", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(action, "silence");
-    let cached = engine
-        .classify_sms(&db, 12, "Shop", "Weekend sale on shoes", None, &[])
-        .unwrap();
-    assert_eq!(cached.source, "cache");
-    assert_eq!(cached.action, "silence");
+    assert_eq!(engine.retry_queue(&db).unwrap(), 0);
+    assert_eq!(queue_len(&db.lock().unwrap()).unwrap(), 1);
+    assert_eq!(engine.status(&db.lock().unwrap()).unwrap().queued, 0);
 }
 
 #[test]
@@ -271,12 +249,15 @@ fn sms_retry_filters_once_and_preserves_sender_rules() {
     let fake = Arc::new(FakeEvaluator::answering(silence_confidently()));
     let engine = FilterEngine::with_evaluator(Arc::new(MemoryPorts::default()), fake.clone());
     // FAIL retains the trigger's marker so the second insert can succeed.
-    db.lock().unwrap().execute_batch(
-        "CREATE TEMP TABLE attempts (n INTEGER);
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TEMP TABLE attempts (n INTEGER);
          CREATE TEMP TRIGGER fail_once BEFORE INSERT ON sms_events
          WHEN NOT EXISTS (SELECT 1 FROM attempts)
          BEGIN INSERT INTO attempts VALUES (1); SELECT RAISE(FAIL, 'retry'); END;",
-    ).unwrap();
+        )
+        .unwrap();
     let mut message = crate::IncomingMessage {
         conversation_id: "42".into(),
         from: "Alex".into(),
@@ -297,7 +278,12 @@ fn sms_retry_filters_once_and_preserves_sender_rules() {
     assert_eq!(row.filter_source, "rule");
     assert_eq!(row.action, "notify");
     assert_eq!(fake.call_count(), 1);
-    assert_eq!(crate::list_sms_events(&db.lock().unwrap(), 10).unwrap().len(), 2);
+    assert_eq!(
+        crate::list_sms_events(&db.lock().unwrap(), 10)
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]

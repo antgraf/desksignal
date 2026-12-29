@@ -5,7 +5,7 @@ This build signs in to Google Messages, stores incoming texts, lists and reads c
 ## Before you start
 
 - Windows 10 or 11, 64-bit, with an Android phone that uses Google Messages.
-- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder.
+- [Install the separate Messages plugin](plugins/README.md) only for text tests. Skip those checks for a base-only build.
 - Close messages.google.com in other browsers, and close any Google Messages helper that is already open. Only one can be active.
 - The programs are not code-signed. If Windows says the PC is protected, choose **More info**, then **Run anyway**.
 - Turn on message previews in Google Messages on the phone, otherwise incoming text is only "New message".
@@ -14,7 +14,7 @@ This build signs in to Google Messages, stores incoming texts, lists and reads c
 
 1. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
 2. Choose **Open Google Messages**. Sign in with the phone's Google account and confirm on the phone.
-3. **Pass:** the state becomes `ready`. The tray tooltip says SMS ready.
+3. **Pass:** the state becomes `ready`. The tray tooltip includes Google Messages.
 4. If a previous session is still signed in, `ready` can appear without a new sign-in.
 
 ## Receive
@@ -43,6 +43,6 @@ This build signs in to Google Messages, stores incoming texts, lists and reads c
 
 ## Also check
 
-- The tray menu can open DeskSignal, open Google Messages, and quit.
+- Open DeskSignal from the tray. Use Connections to open Google Messages.
 - Quit stops the helper.
 - Settings and the database stay in `%LOCALAPPDATA%\DeskSignal`. The Google session stays in `%LOCALAPPDATA%\DeskSignal\MessagesProfile`. Do not put that folder in the repository.

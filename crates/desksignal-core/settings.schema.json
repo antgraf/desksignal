@@ -15,11 +15,7 @@
           "description": "Preview here. Save settings to apply the theme to both windows."
         },
         { "id": "launchAtLogin", "type": "bool", "label": "Launch at login", "default": false },
-        { "id": "notificationsEnabled", "type": "bool", "label": "Notifications", "default": true },
-        {
-          "id": "helperPath", "type": "text", "label": "Helper path", "default": "",
-          "placeholder": "Leave empty to use desksignal-messages.exe beside the app"
-        }
+        { "id": "notificationsEnabled", "type": "bool", "label": "Notifications", "default": true }
       ]
     },
     {

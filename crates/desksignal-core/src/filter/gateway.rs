@@ -89,6 +89,7 @@ enum EvaluateError {
 
 fn post_json(url: &str, key: &str, body: &Value) -> std::result::Result<Value, EvaluateError> {
     let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|_| EvaluateError::Failed)?;

@@ -13,6 +13,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--desksignal-plugin" => return plugin(),
             "--stdio" => {}
             "--state" => state = args.next().unwrap_or(state),
             "--version" => version = args.next().unwrap_or(version),
@@ -73,10 +74,17 @@ fn main() {
                     "time": "9:41 PM"
                 }]}}),
             ),
-            "messages.list" | "send" if parsed.pointer("/params/accountPath").and_then(Value::as_str) != Some("/web/u/0") => emit(
-                &mut stdout,
-                &json!({"id": id, "error": {"code": "interrupted", "message": "Account changed."}}),
-            ),
+            "messages.list" | "send"
+                if parsed
+                    .pointer("/params/accountPath")
+                    .and_then(Value::as_str)
+                    != Some("/web/u/0") =>
+            {
+                emit(
+                    &mut stdout,
+                    &json!({"id": id, "error": {"code": "interrupted", "message": "Account changed."}}),
+                )
+            }
             "messages.list" => emit(
                 &mut stdout,
                 &json!({"id": id, "result": {"conversationId": "42", "messages": [{
@@ -105,7 +113,10 @@ fn main() {
                 } else if text == "empty" {
                     emit(&mut stdout, &json!({"id": id, "result": {}}));
                 } else if text == "internal" {
-                    emit(&mut stdout, &json!({"id": id, "error": {"code":"internal", "message":"Error"}}));
+                    emit(
+                        &mut stdout,
+                        &json!({"id": id, "error": {"code":"internal", "message":"Error"}}),
+                    );
                 } else if text == "unknown" {
                     emit(
                         &mut stdout,
@@ -138,4 +149,38 @@ fn main() {
 fn emit(stdout: &mut io::Stdout, value: &Value) {
     let _ = writeln!(stdout, "{value}");
     let _ = stdout.flush();
+}
+
+fn plugin() {
+    let mut out = io::stdout();
+    let frames: Vec<Value> = include_str!("../../../../docs/plugins/examples/session.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut ready = true;
+    let mut receive = false;
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        let req: Value = serde_json::from_str(&line).unwrap();
+        let method = req["method"].as_str().unwrap();
+        let result = match method {
+            "hello" => {
+                receive = req["params"]["capabilities"].get("inbox.receive").is_some();
+                req["params"].clone()
+            }
+            "status" if !ready => json!({"state":"signed_out"}),
+            "status" => frames[3]["result"].clone(),
+            "conversations.list" => frames[6]["result"].clone(),
+            "messages.list" => frames[8]["result"].clone(),
+            "send" => frames[10]["result"].clone(),
+            "sign_out" => {
+                ready = false;
+                json!({})
+            }
+            _ => panic!("unexpected method"),
+        };
+        emit(&mut out, &json!({"id":req["id"],"result":result}));
+        if receive && ready && method == "status" {
+            emit(&mut out, &frames[4]);
+        }
+    }
 }

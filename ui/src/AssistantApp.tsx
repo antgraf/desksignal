@@ -5,7 +5,7 @@ export function AssistantApp() {
     <main>
       <header>
         <h1>DeskSignal assistant</h1>
-        <p className="muted">General chat with tools for mail, SMS, and calendar.</p>
+        <p className="muted">General chat with tools for connected accounts.</p>
       </header>
       <AssistantView compact />
     </main>

@@ -5,7 +5,7 @@ This build connects Gmail, applies one-click rules, and copies a one-time code. 
 ## Before you start
 
 - Windows 10 or 11, 64-bit.
-- Keep `DeskSignal.exe` and `desksignal-messages.exe` in the same folder.
+- [Install the separate Messages plugin](plugins/README.md) only for text tests. Skip those checks for a base-only build.
 - Gmail IMAP must be on for the account: Gmail settings → Forwarding and POP/IMAP → Enable IMAP.
 - The programs are not code-signed. If Windows says the PC is protected, choose **More info**, then **Run anyway**.
 - Do not put client secrets, refresh tokens, or message bodies in the repository.

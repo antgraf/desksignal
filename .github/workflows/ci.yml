@@ -47,6 +47,12 @@ jobs:
       - run: npm ci --prefix ui
       - run: npm run build -- --debug --no-bundle -- --locked
 
+      - run: ./scripts/package-windows.ps1 -HostDir target/debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host
+          path: dist/*.zip
+
   helper:
     name: Windows Messages helper build and tests
     runs-on: windows-latest
@@ -57,3 +63,26 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet build sms-web-helper/DeskSignal.Messages.slnx -c Release
       - run: dotnet test sms-web-helper/tests/Tests -c Release --no-build
+      - run: ./scripts/windows.ps1 plugin-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: messages-plugin
+          path: dist/*.zip
+
+  combined:
+    name: Verify optional installation
+    needs: [desktop, helper]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          Expand-Archive (Get-Item dist/DeskSignal-0*.zip) target/combined
+          if (Test-Path target/combined/plugins) { throw 'Host included plugins' }
+          Expand-Archive (Get-Item dist/DeskSignal-google.messages-*.zip) target/combined
+          if (!(Test-Path target/combined/plugins/google.messages/plugin.json)) { throw 'Missing installation' }
+          cargo test --locked -p desksignal-core --test plugins
+          ./docs/plugins/check-examples.ps1

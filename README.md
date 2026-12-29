@@ -4,19 +4,17 @@ Desktop **communications control plane** for Gmail and Android SMS/RCS: triage n
 
 **v0 target:** Windows tray · Gmail · Google Calendar · SMS/RCS through the official Google Messages web client · rules + Jev (TypeSafe cloud default) · OpenAI-compatible chat (cloud default; local optional).
 
-**Stack:** Tauri 2 + React/TS + Rust core + SQLite + TS Jev helper + **`desksignal-messages.exe`**, a WebView2 helper that runs messages.google.com. The desktop app talks to the helper with JSON lines over stdin/stdout.
+**Stack:** Tauri 2 + React/TS + Rust core + SQLite + TS Jev helper + optional **`desksignal-messages.exe`**, a WebView2 plugin that runs messages.google.com. The desktop app talks to the helper with JSON lines over stdin/stdout.
 
 ## Status
 
-The SMS path is chosen. On a Windows PC with a paired phone, the helper signed in, listed conversations, read a thread, and sent a reply. The earlier libgm sidecar spike is removed.
-
-The desktop app can sign in to Google Messages, store incoming texts, list and read conversations, send a reply, and sign out. The tray shows the helper state.
+DeskSignal works without text messaging. To add it, [install the separate Google Messages plugin](docs/plugins/README.md). With the plugin ready you can read conversations, reply, manage sender rules and copy codes. Pairing and sign-out are available in Live controls → Connections. The earlier standalone helper passed a paired-phone trial. The new plugin still needs the [Windows device checks](docs/m2-windows-test.md).
 
 The desktop app can also connect Google Calendar, create an event on the primary calendar, and raise a local reminder notification. Calendar tokens stay in the OS secret store.
 
 [Google pilot builds](docs/google-pilot.md) offer **Live controls → Connect Google** for Gmail and Calendar together or separately. Gmail uses the read-only API with local rules and code detection by default. Enable mail sharing during sign-in to use AI filtering and assistant mail tools. Advanced setup retains custom OAuth and IMAP app passwords. Builds without a pilot client use advanced setup. Tokens stay in the OS secret store. Message bodies are not logged.
 
-After one-click rules, unmatched Gmail and SMS can be classified with TypeSafe Jev through Vercel AI Gateway. Codes and secrets are redacted first. The Gateway key stays in the OS secret store. If Jev is unavailable, DeskSignal uses rules only and queues the miss.
+With sharing enabled, unmatched Gmail and SMS can be classified with TypeSafe Jev through Vercel AI Gateway. Codes and secrets are redacted first. The Gateway key stays in the OS secret store. If Jev is unavailable, DeskSignal uses rules only and queues the miss.
 
 The assistant window chats through an OpenAI-compatible endpoint. The user sets the base URL, model id, and API key. Ollama is optional. Tools list mail, SMS, and calendar events, surface a one-time code locally, and propose a calendar event or SMS reply. Create and send wait for confirmation. Codes are redacted before chat context is sent to the model. The chat key stays in the OS secret store.
 
@@ -24,7 +22,7 @@ The day-long run, including PC sleep and the phone going offline, is postponed u
 
 See:
 
-- [Proposed optional plugin architecture](docs/adr/0001-optional-integrations.md) and [implementation handoff](docs/plugins/README.md) — separate Messages distribution, version negotiation, schemas and test fixtures
+- [Optional plugin architecture](docs/adr/0001-optional-integrations.md) and [installation and developer guide](docs/plugins/README.md) — separate Messages distribution, version negotiation, schemas and test fixtures
 - [Desktop UX vision](docs/ux/README.md) — proposed navigation, screen designs, interaction rules and implementation sequence
 - [Project review and follow-up work](docs/review/README.md) — prioritized findings, evidence, and acceptance tests
 - [`docs/concept-and-plan.md`](docs/concept-and-plan.md) — product concept and phased plan
@@ -47,7 +45,7 @@ The core is the `desksignal-core` crate. It owns SQLite, settings, and the ports
 After starting DeskSignal, click the tray icon to open **Today** with sample data.
 Choose **Live controls** to use real accounts and **Preview workspace** to return.
 Hiding and reopening the window preserves the current view. Explore Today,
-search sample messages and events with Ctrl+K, or open the text from Maya and
+search sample messages and events with Ctrl+K, or, with a ready messaging plugin, open the text from Maya and
 try **Suggest 15:30**. Use **Menu** and **Details** on smaller windows. Esc closes
 the top layer. Exiting clears preview drafts and read state. Copying is simulated,
 sending is disabled and no sample data goes to providers. Existing live controls
@@ -105,8 +103,7 @@ In **Danger area**, **Import settings** replaces preferences from a trusted file
 with `chat.api_key` and `gateway.api_key`. Included keys go to Credential Manager.
 Omitted keys stay unchanged. Other versions are read field by field. Warnings
 identify missing or invalid preferences restored to defaults and skipped fields.
-Files without any usable fields are rejected. A new helper executable must be set
-manually. A changed chat URL clears the assistant session and requires a replacement
+Files without any usable fields are rejected. Old helper paths have no effect. A changed chat URL clears the assistant session and requires a replacement
 chat key if one is already saved.
 
 **Reset settings** restores defaults, including notifications on, launch at login
@@ -119,16 +116,16 @@ On x64 Windows 10 or 11, open a 64-bit terminal at the repo root. Setup needs in
 | Command | What it does |
 | --- | --- |
 | `.\setup.bat` | Installs missing tools and restores npm, Cargo and NuGet dependencies. Rerun after changing lockfiles. |
-| `.\build.bat` | Builds the release UI, Tauri app and Messages solution. Places `desksignal.exe` and the self-contained `desksignal-messages.exe` in `target\x86_64-pc-windows-msvc\release` without an installer. |
+| `.\build.bat` | Builds the release UI and Tauri app. Places `desksignal.exe` in `target\x86_64-pc-windows-msvc\release` without an installer. |
 | `.\update_and_build.bat` | Switches to `main`, fast-forwards it from `origin/main`, then calls `build.bat`. If the switch or update fails, the build stops. Source copies without `.git` build directly. |
-| `.\test.bat` | Runs the build, then the Rust core, .NET, UI and Messages page tests. |
+| `.\test.bat` | Runs the build, then the Rust core and UI tests. |
 | `.\run.bat` | Runs the build, then launches DeskSignal in the system tray. In Command Prompt, you can also type `run`. |
 
-Setup checks for Git, Visual C++ build tools and the Windows SDK, stable MSVC Rust via rustup, .NET 10 SDK, WebView2 Runtime, Node 24 with npm and Chrome. Other installed SDKs can stay. If Node 24 is unavailable, the scripts use a private copy under `%LOCALAPPDATA%\DeskSignal\tools`. Set `CHROME_PATH` to use a custom Chrome executable. Finish setup before building.
+Setup checks for Git, Visual C++ build tools and the Windows SDK, stable MSVC Rust via rustup, WebView2 Runtime, Node 24 with npm and Chrome. Other installed SDKs can stay. If Node 24 is unavailable, the scripts use a private copy under `%LOCALAPPDATA%\DeskSignal\tools`. Set `CHROME_PATH` to use a custom Chrome executable. Finish setup before building.
 
 `build.bat`, `test.bat` and `run.bat` stop this checkout's release app and Messages helper in the current Windows session before building. Save drafts first. The build terminates the tray process because closing its window only hides it. Only `run.bat` relaunches it after a successful build.
 
-On repeat builds, Cargo checks Rust dependencies and the scripts reuse unchanged UI and Messages outputs. This avoids rewriting the UI files embedded in the app. To force a fresh UI or helper build, remove `target\UI.inputs` or `target\Messages.inputs`, respectively.
+On repeat builds, Cargo checks Rust dependencies and the scripts reuse unchanged UI outputs. This avoids rewriting the UI files embedded in the app. To force a fresh UI build, remove `target\UI.inputs`.
 
 ### Manual build
 
@@ -140,7 +137,7 @@ npm run build --prefix ui
 npx tauri build
 ```
 
-On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, Jev filtering against a fake evaluator, and assistant tools against a fake chat provider. A Windows zip is produced with `scripts/package-m6-win.sh` after the Messages helper has been published. A send that returns `unknown` is not retried. Tests do not call the live Gateway or a live chat model.
+On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, Jev filtering against a fake evaluator, and assistant tools against a fake chat provider. A Windows zip is produced with `scripts/package-m6-win.sh` independently of the plugin. A send that returns `unknown` is not retried. Tests do not call the live Gateway or a live chat model.
 
 ## Continuous integration
 

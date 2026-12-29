@@ -61,11 +61,6 @@ impl Settings {
         Ok(serde_json::from_value(values)?)
     }
 
-    pub fn helper_override(&self) -> Option<&str> {
-        let trimmed = self.helper_path.trim();
-        (!trimmed.is_empty()).then_some(trimmed)
-    }
-
     // Import files contain complete preferences. Local preferences omit default values.
     pub(crate) fn decode(
         input: &Map<String, Value>,
@@ -117,10 +112,9 @@ pub(crate) fn validate_chat_url(value: &str) -> Result<()> {
 }
 
 // Only these seven preferences ever lived in SQLite. Leave runtime state alone.
-const LEGACY: [(&str, &str); 7] = [
+const LEGACY: [(&str, &str); 6] = [
     ("launch_at_login", "launchAtLogin"),
     ("notifications_enabled", "notificationsEnabled"),
-    ("helper_path", "helperPath"),
     ("classifier_backend", "classifierBackend"),
     ("chat_provider", "chatProvider"),
     ("chat_base_url", "chatBaseUrl"),
@@ -314,7 +308,10 @@ mod tests {
         assert_eq!(prefs.theme, "system");
         assert!(prefs.launch_at_login);
         assert!(!prefs.notifications_enabled);
-        assert_eq!(prefs.helper_path, "helper.exe");
+        assert!(serde_json::to_value(&prefs)
+            .unwrap()
+            .get("helperPath")
+            .is_none());
         assert_eq!(prefs.classifier_backend, "local");
         assert_eq!(prefs.chat_provider, "ollama");
         assert_eq!(prefs.chat_base_url, "http://localhost:11434/v1");
@@ -323,7 +320,7 @@ mod tests {
             db.query_row("SELECT group_concat(key) FROM settings", [], |r| r
                 .get::<_, String>(0))
                 .unwrap(),
-            "window_width"
+            "helper_path,window_width"
         );
         db.execute(
             "INSERT INTO settings(key,value) VALUES('chat_model','stale')",
@@ -350,7 +347,10 @@ mod tests {
         fs::write(dir.path().join("settings.json"), backup).unwrap();
         let m = SettingsManager::open(dir.path(), &db).unwrap();
         assert_eq!(m.current.classifier_backend, "local");
-        assert_eq!(m.current.helper_path, "");
+        assert!(serde_json::to_value(&m.current)
+            .unwrap()
+            .get("helperPath")
+            .is_none());
         assert!(!fs::read_to_string(m.path()).unwrap().contains("private"));
         let preserved = fs::read_dir(dir.path())
             .unwrap()

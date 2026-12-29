@@ -114,6 +114,7 @@ fn wire_message(message: &ChatMessage) -> Value {
 
 fn post_json(url: &str, key: Option<&str>, body: &Value) -> Result<Value> {
     let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(|_| Error::msg("The chat request failed."))?;
