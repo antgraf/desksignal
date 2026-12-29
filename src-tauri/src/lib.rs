@@ -67,6 +67,7 @@ struct Snapshot {
     chat_destination: Option<String>,
     launch_at_login: bool,
     data_dir: String,
+    messages_risk_acknowledged: bool,
 }
 
 fn show_main(app: &AppHandle) {
@@ -110,6 +111,15 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
         .map(|path| path.display().to_string())
         .unwrap_or_default();
     let (plugins_revision, plugins) = state.plugins.snapshot();
+    let messages_risk_acknowledged = plugins
+        .iter()
+        .any(|p| p.id == "google.messages" && p.phase != "invalid")
+        && state
+            .db
+            .lock()
+            .ok()
+            .and_then(|db| desksignal_core::messages_risk_acknowledged(&db).ok())
+            .unwrap_or(false);
     let chat_destination = destination(&settings);
     publish_tray(&state);
     Ok(Snapshot {
@@ -122,7 +132,17 @@ fn get_snapshot(state: State<AppState>) -> Result<Snapshot, String> {
         chat_destination,
         launch_at_login,
         data_dir,
+        messages_risk_acknowledged,
     })
+}
+
+#[tauri::command]
+fn acknowledge_messages_risk(state: State<AppState>) -> Result<(), String> {
+    let db = state
+        .db
+        .lock()
+        .map_err(|_| "The database is unavailable.".to_string())?;
+    desksignal_core::acknowledge_messages_risk(&db).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -415,6 +435,7 @@ pub fn run() {
             list_conversations,
             list_messages,
             send_reply,
+            acknowledge_messages_risk,
             settings::save_app_settings,
             settings::import_settings,
             settings::export_settings,

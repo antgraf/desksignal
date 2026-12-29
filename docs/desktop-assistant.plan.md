@@ -28,10 +28,10 @@ todos:
     status: completed
   - id: m6-assistant
     content: "M6 — Assistant: OpenAI-compatible default (base URL+key); Ollama option; tools"
-    status: in_progress
+    status: completed
   - id: m7-polish
     content: "M7 — Polish: GitHub release (app + helper), license notices, sign-in docs, ToS/account-risk warning"
-    status: pending
+    status: in_progress
 ---
 
 # DeskSignal — implementation plan
@@ -60,7 +60,7 @@ Canonical concept: [`concept-and-plan.md`](concept-and-plan.md). Helper details:
 
 ## Stack / IPC
 
-- Tauri + Rust core starts `desksignal-messages.exe --stdio`
+- Tauri + Rust core starts the installed optional plugin with `desksignal-messages.exe --desksignal-plugin`
 - One JSON object per line on stdin/stdout. The helper exits when stdin closes
 - Rust `SmsBridge` consumes `state` and `message` events and calls `conversations.list`, `messages.list`, `send`, `show`, `sign_out`
 - A send that returns `unknown` is never retried automatically

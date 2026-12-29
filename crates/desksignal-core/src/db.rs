@@ -163,6 +163,24 @@ pub fn open_database(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+// This acknowledgment belongs to the local profile, outside transferable preferences.
+pub fn messages_risk_acknowledged(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key = 'messages_risk_acknowledged' AND value = 'true')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn acknowledge_messages_risk(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('messages_risk_acknowledged', 'true')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [],
+    )?;
+    Ok(())
+}
+
 fn migrate_v4(conn: &Connection) -> Result<()> {
     add_column(conn, "sms_events", "otp", "TEXT")?;
     add_column(
@@ -222,6 +240,21 @@ fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_risk_acknowledgment_survives_migration_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desksignal.db");
+        let conn = open_database(&path).unwrap();
+        assert!(!messages_risk_acknowledged(&conn).unwrap());
+        acknowledge_messages_risk(&conn).unwrap();
+        crate::SettingsManager::open(dir.path(), &conn).unwrap();
+        drop(conn);
+        let conn = open_database(&path).unwrap();
+        assert!(messages_risk_acknowledged(&conn).unwrap());
+        acknowledge_messages_risk(&conn).unwrap();
+        assert!(messages_risk_acknowledged(&conn).unwrap());
+    }
 
     #[test]
     fn creates_schema_and_records_version() {

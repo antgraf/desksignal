@@ -71,6 +71,7 @@ type Snapshot = {
   chatDestination?: string;
   launchAtLogin: boolean;
   dataDir: string;
+  messagesRiskAcknowledged: boolean;
 };
 
 const STATE_TEXT: Record<string, string> = {
@@ -296,6 +297,13 @@ export function App() {
     });
   }
 
+  async function acknowledgeRisk() {
+    await run(async () => {
+      await invoke("acknowledge_messages_risk");
+      setSnapshot(current => current && { ...current, messagesRiskAcknowledged: true });
+    });
+  }
+
   const phase = provider?.state || provider?.phase || "";
   const texts = providers.some(p => p.features.includes("threads.read") || p.features.includes("inbox.receive"));
 
@@ -311,6 +319,26 @@ export function App() {
       </header>
       {pilot && <GoogleSetup hasMail={hasMail} hasCalendar={hasCalendar}
         refresh={() => setRevision(n => n + 1)} />}
+
+      {snapshot && providers.some(p => p.id === "google.messages") && !snapshot.messagesRiskAcknowledged ? (
+        <section className="card warning" aria-labelledby="messages-risk-title">
+          <h2 id="messages-risk-title">Google Messages account risk</h2>
+          <p>
+            DeskSignal drives the official Google Messages website from this PC. Google offers no API for
+            that. Automating the web client can conflict with Google&apos;s Terms of Service and can put the
+            Google account at risk, including a lock or restriction. This is for personal use.
+          </p>
+          <p>
+            DeskSignal sends a text only when you choose <strong>Send reply</strong> or confirm a draft in
+            the assistant. It does not send messages on its own.
+          </p>
+          <div className="row">
+            <button type="button" disabled={busy} onClick={() => void acknowledgeRisk()}>
+              I understand the account risk
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       {!!snapshot?.plugins.length && <section className="card">
         <h2>Connections</h2>
@@ -328,6 +356,10 @@ export function App() {
         </label>}
         {provider && <>
           <h3>{provider.name} · {provider.release}</h3>
+          {provider.id === "google.messages" && <p className="muted">
+            Using Google Messages here is unofficial web automation. It carries Terms of Service and account
+            risk. Sends stay under your control. Choose Send reply or confirm a draft to send a text.
+          </p>}
           <div className="state">{STATE_TEXT[phase] ?? phase}</div>
           {provider.issue && <p role="alert">{provider.issue}</p>}
           <div className="row">

@@ -31,6 +31,7 @@ async function desktop(t, options = {}) {
     window.retries = [];
     window.helperState = "ready";
     window.accountPath = "/web/u/0";
+    window.riskAcknowledged = options.riskAcknowledged !== false;
     window.__TAURI_INTERNALS__ = {
       transformCallback() { return 1; },
       async invoke(command, args) {
@@ -43,7 +44,7 @@ async function desktop(t, options = {}) {
           case "save_app_settings": window.patches.push(args.changes); return Object.assign(settings, args.changes);
           case "get_theme": return settings.theme;
           case "get_snapshot":
-            return { pluginsRevision: 1, settings, schema: options.schema, plugins: options.absent ? [] : [{
+            return { messagesRiskAcknowledged: window.riskAcknowledged, pluginsRevision: 1, settings, schema: options.schema, plugins: options.absent ? [] : [{
               name: "Google Messages", id: "google.messages", phase: "connected", state: window.helperState,
               connectionHandle: window.helperState === "ready" ? window.accountPath : null, controlHandle: "control",
               features: window.helperState === "ready" ? ["threads.read", ...(options.readOnly ? [] : ["threads.reply","inbox.receive"]), "connection.ui"] : ["connection.ui"],
@@ -52,6 +53,10 @@ async function desktop(t, options = {}) {
           case "plugin_data": return { events: [], rules: [] };
           case "google_configured": return !!options.pilot;
           case "connect_google": window.googleArgs = args; return "Gmail only";
+          case "acknowledge_messages_risk":
+            if (options.failAcknowledgment) throw new Error("Could not save acknowledgment");
+            window.riskAcknowledged = true;
+            return;
           case "mail_snapshot": return {};
           case "sms_list_rules": return [];
           case "filter_status": return { backend: "local", queued: 0 };
@@ -189,6 +194,28 @@ test("session loss during send preserves only the uncertainty warning", async t 
   assert.equal(await reply.count(), 0);
   assert.equal(await page.getByText("Alpha only").count(), 0);
   assert.equal((await sends()).length, 1);
+});
+
+test("first run shows the Google Messages account-risk warning until it is acknowledged", async t => {
+  const { page, click } = await desktop(t, { riskAcknowledged: false });
+  await page.getByRole("heading", { name: "Google Messages account risk" }).waitFor();
+  await page.getByText(/Terms of Service and can put the Google account at risk/).waitFor();
+  await page.getByText(/sends a text only when you choose/).waitFor();
+  const notifications = page.getByLabel("Notifications", { exact: true });
+  await notifications.uncheck();
+  await click("I understand the account risk");
+  await page.getByRole("heading", { name: "Google Messages account risk" }).waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.riskAcknowledged), true);
+  assert.equal(await notifications.isChecked(), false);
+  assert.deepEqual(await page.evaluate(() => window.patches), []);
+  await page.getByText(/Sends stay under your control/).waitFor();
+});
+
+test("the account-risk warning remains if the acknowledgment cannot be saved", async t => {
+  const { page, click } = await desktop(t, { riskAcknowledged: false, failAcknowledgment: true });
+  await click("I understand the account risk");
+  await page.getByText(/Could not save acknowledgment/).waitFor();
+  assert.ok(await page.getByRole("button", { name: "I understand the account risk" }).isEnabled());
 });
 
 test("incoming storage failures are visible in the desktop", async t => {
@@ -372,7 +399,7 @@ test("preview preserves reading order, counts and per-recipient drafts without s
 });
 
 test("base installation has no text navigation, search results or live controls", async t => {
-  const {page,click} = await desktop(t, { absent: true, workspace: true });
+  const {page,click} = await desktop(t, { absent: true, workspace: true, riskAcknowledged: false });
   const preview = page.getByRole("dialog");
   await preview.waitFor();
   assert.equal(await preview.getByText("Texts", {exact:true}).count(), 0);
@@ -382,7 +409,7 @@ test("base installation has no text navigation, search results or live controls"
   assert.equal(await preview.getByText("Maya Chen").count(), 0);
   await page.keyboard.press("Escape");
   await click("Live controls");
-  assert.equal(await page.getByText(/Messages helper|SMS rules|List conversations|Open Google Messages|Helper path/).count(), 0);
+  assert.equal(await page.getByText(/Google Messages account risk|Messages helper|SMS rules|List conversations|Open Google Messages|Helper path/).count(), 0);
 });
 
 test("a read-only provider never exposes a composer or incoming rules", async t => {

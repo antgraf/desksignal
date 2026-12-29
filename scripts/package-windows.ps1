@@ -23,6 +23,17 @@ if (Test-Path "$dir/WebView2Loader.dll") {
     $key = if ($PluginDir) { 'plugins/google.messages/WebView2Loader.dll' } else { 'WebView2Loader.dll' }
     $files[$key] = (Get-Item "$dir/WebView2Loader.dll").FullName
 }
+# Put the plugin's notices inside its package so removal leaves the host intact.
+$prefix = if ($PluginDir) { 'plugins/google.messages/' } else { '' }
+$root = (Get-Item "$PSScriptRoot/..").FullName
+foreach ($doc in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
+    $files[$prefix + $doc] = (Get-Item "$root/$doc").FullName
+}
+if (!$PluginDir) { $files['README.md'] = (Get-Item "$root/docs/install.md").FullName }
+foreach ($license in Get-ChildItem "$root/licenses" -File -Recurse) {
+    $relative = $license.FullName.Substring($root.Length + 1).Replace('\','/')
+    $files[$prefix + $relative] = $license.FullName
+}
 $path = Join-Path $dist.FullName $name
 $temp = "$path.$([Guid]::NewGuid()).tmp"
 $zip = [IO.Compression.ZipFile]::Open($temp, 'Create')

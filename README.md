@@ -18,12 +18,17 @@ With sharing enabled, unmatched Gmail and SMS can be classified with TypeSafe Je
 
 The assistant window chats through an OpenAI-compatible endpoint. The user sets the base URL, model id, and API key. Ollama is optional. Tools list mail, SMS, and calendar events, surface a one-time code locally, and propose a calendar event or SMS reply. Create and send wait for confirmation. Codes are redacted before chat context is sent to the model. The chat key stays in the OS secret store.
 
+The Windows host includes the [install guide](docs/install.md). Google Messages is a separate download. With that plugin installed, the first time you open **Live controls**, DeskSignal asks you to acknowledge the account risk of automating Google Messages. This acknowledgment stays in the local database and is excluded from settings backups. Sending a text always requires your confirmation.
+
 The day-long run, including PC sleep and the phone going offline, is postponed until the first prototype is ready.
 
 See:
 
 - [Optional plugin architecture](docs/adr/0001-optional-integrations.md) and [installation and developer guide](docs/plugins/README.md) — separate Messages distribution, version negotiation, schemas and test fixtures
 - [Desktop UX vision](docs/ux/README.md) — proposed navigation, screen designs, interaction rules and implementation sequence
+- [`docs/install.md`](docs/install.md) — install from GitHub and sign in
+- [`docs/v0.1.0-release-notes.md`](docs/v0.1.0-release-notes.md) — 0.1.0 release notes
+- [`docs/github-release.md`](docs/github-release.md) — tag and publish steps, for after sign-off
 - [Project review and follow-up work](docs/review/README.md) — prioritized findings, evidence, and acceptance tests
 - [`docs/concept-and-plan.md`](docs/concept-and-plan.md) — product concept and phased plan
 - [`docs/desktop-assistant.plan.md`](docs/desktop-assistant.plan.md) — implementation plan
@@ -35,6 +40,7 @@ See:
 - [`docs/m4-windows-test.md`](docs/m4-windows-test.md) — how to try Google Calendar events and local reminders
 - [`docs/m5-windows-test.md`](docs/m5-windows-test.md) — how to try Jev filtering for Gmail and SMS
 - [`docs/m6-windows-test.md`](docs/m6-windows-test.md) — how to try the assistant window and chat tools
+- [`docs/m7-windows-test.md`](docs/m7-windows-test.md) — how to check the friend-install zip and the account-risk warning
 
 ## Desktop app
 
@@ -137,7 +143,7 @@ npm run build --prefix ui
 npx tauri build
 ```
 
-On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, Jev filtering against a fake evaluator, and assistant tools against a fake chat provider. A Windows zip is produced with `scripts/package-m6-win.sh` independently of the plugin. A send that returns `unknown` is not retried. Tests do not call the live Gateway or a live chat model.
+On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, Jev filtering against a fake evaluator, and assistant tools against a fake chat provider. A Windows zip is produced with `scripts/package-win.sh` independently of the plugin. A send that returns `unknown` is not retried. Tests do not call the live Gateway or a live chat model.
 
 ## Continuous integration
 
@@ -147,4 +153,6 @@ Windows builds the UI and Tauri app without packaging an installer, builds the M
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+DeskSignal is under the MIT License. See [`LICENSE`](LICENSE).
+
+The Windows zip also ships [`NOTICE`](NOTICE), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), and [`licenses/`](licenses/) for bundled libraries, including the WebView2 SDK, the .NET runtime inside `desksignal-messages.exe`, SQLite, and the Rust and UI libraries linked into `DeskSignal.exe`.

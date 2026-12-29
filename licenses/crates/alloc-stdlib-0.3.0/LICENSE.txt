@@ -1,0 +1,3 @@
+alloc-stdlib 0.3.0
+License: BSD-3-Clause
+The crate package did not include a license file. See the SPDX identifier above and the crate source.
