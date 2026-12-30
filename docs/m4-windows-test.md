@@ -17,18 +17,18 @@ This build creates Google Calendar events and local reminders. For the [Google p
 
 ## Connect
 
-1. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
+1. Start `DeskSignal.exe` and open it from the tray. Choose **Connections** in the workspace.
 2. In **Google Calendar**, paste the client ID and client secret, then choose **Save Google client**.
 3. Choose **Connect Google Calendar**. Finish sign-in in the browser and allow calendar access.
 4. **Pass:** the Calendar section says **Connected**. Tokens stay in the Windows secret store, not in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.
 
 ## Create an event and a reminder
 
-1. Enter a title, a start a few minutes from now, an end after that, and a local reminder of `0` or `1` minute before.
+1. Choose **Schedule → New event**. Enter a title, a start a few minutes from now, an end after that, and a local reminder of `0` or `1` minute before.
 2. Choose **Create event and reminder**.
 3. **Pass:** the event appears under **Upcoming** and on Google Calendar. A local reminder row appears.
 4. Leave DeskSignal running, including hidden in the tray.
-5. **Pass:** when the reminder time arrives, a notification shows the event title. **Local reminders** then shows that it was notified.
+5. **Pass:** when the reminder time arrives, a notification shows the event title. In **Schedule → Reminders**, choose **Refresh calendar** and verify the notification time.
 
 ## Also check
 

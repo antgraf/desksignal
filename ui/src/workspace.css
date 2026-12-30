@@ -1,0 +1,67 @@
+.demo[open] {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+}
+
+.workspace > main {
+  gap: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-alerts:empty { display: none; }
+.workspace-alerts {
+  flex-shrink: 0;
+  padding: 8px 20px;
+  background: var(--conflict);
+  color: var(--conflict-text);
+  max-height: 30%;
+  overflow-y: auto;
+}
+
+.workspace .panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 18px;
+  gap: 16px;
+}
+.workspace .connection-panel { padding: 0 28px 28px; }
+.workspace .connection-panel .panels { padding-top: 0; }
+.workspace .compact-agenda { display: none; }
+.workspace .card { grid-template-columns: minmax(0, 1fr); }
+.workspace .card :is(input, select) { min-width: 0; max-width: 100%; }
+.workspace a { color: var(--primary); }
+.workspace .source-status {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-height: 0;
+  height: 100%;
+  text-align: left;
+}
+.workspace .source-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace .source-status:hover { text-decoration: underline; }
+.workspace .pc-body > .pc-meta { max-width: 95px; font-variant-numeric: tabular-nums; }
+.workspace .pc-thread p, .workspace .snippet { white-space: pre-wrap; }
+.workspace .copy-action { display: grid; gap: 4px; justify-items: start; }
+.workspace .pc-row .copy-action button { width: 100%; }
+.workspace .pc-excerpt h2 { margin-top: 18px; }
+.workspace .pc-excerpt .pc-link { margin-top: 12px; }
+.workspace .pc-reader .pc-heading h1, .workspace .pc-composer label { max-height: 3.5em; overflow-y: auto; }
+.workspace .pc-reader .pc-heading { min-height: fit-content; }
+.workspace .pc-excerpt { overflow-y: auto; }
+.workspace .pc-composer { min-height: 105px; }
+.workspace .pc-composer button { flex-shrink: 0; }
+.workspace .pc-event { gap: 10px; }
+.workspace .pc-next { margin-top: 10px; }
+
+@media (max-width: 1079px) {
+  .workspace .compact-agenda { display: inline-block; }
+}
+
+@media (max-width: 759px) {
+  .workspace .connection-panel { padding: 0 16px 16px; }
+  .workspace .source-status { gap: 10px; }
+  .workspace .pc-row .copy-action { justify-self: end; }
+}

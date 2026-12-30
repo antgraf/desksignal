@@ -2,7 +2,7 @@
 
 > Text messaging ships as an [optional native plugin](../plugins/README.md). The base app skips text features. Plugin pairing is independent of Gmail and Calendar OAuth.
 
-**Design proposal for Windows.** The [workspace preview](../../README.md#try-the-workspace-preview) implements the first stage with sample data. Themes also apply to the live windows. The remaining provider integrations and behaviors below are proposals. The screens use fictional data. See the [current capabilities](../../README.md#status) and [product plan](../concept-and-plan.md) for shipped behavior and scope. This proposal extends beyond v0.
+**Design proposal for Windows.** The [live workspace](live-workspace.md) connects the existing providers. See its feature table for implemented behavior and missing capabilities. The scenarios and illustrations below use fictional data and describe the broader proposal, including features beyond v0. See also the [current capabilities](../../README.md#status) and [product plan](../concept-and-plan.md).
 
 A user opens DeskSignal between meetings. They want to know what needs a response, copy a login code and check whether a proposed call fits. They should be able to do all three without visiting settings, opening a separate calendar or asking an assistant.
 
@@ -84,7 +84,7 @@ Closing hides the window. Provide **Open Today**, **Assistant**, **Connections**
 
 ## Layout and visual system
 
-The [main window](../../src-tauri/tauri.conf.json) starts at 1280 × 860, clamped to the work area, with a 480 × 560 minimum. The first tray click opens the Today preview. **Live controls** returns to the connected features. Use available CSS width after scaling.
+The [main window](../../src-tauri/tauri.conf.json) starts at 1280 × 860, clamped to the work area, with a 480 × 560 minimum. The first tray click opens live Today. **Settings → Preview workspace** opens the separate sample scenario. Use available CSS width after scaling.
 
 | Width | Layout |
 | --- | --- |
@@ -127,9 +127,9 @@ Define hover, pressed, disabled, unread, error and success states in both palett
 
 ## Implementation handoff
 
-1. **Shell with fixtures.** Start with the shared theme setting and both palettes. Build navigation, list/reader switch, context pane and compact sheets around one selection model. Store scope, filters, ordered item IDs, active ID and return focus together. Derive context from the active item and account. Exercise the illustrated five-row scenario locally in Light and Dark. Label mock content **Preview** and keep external actions inert.
-2. **Connect existing surfaces.** Adapt [texts](../../ui/src/App.tsx), [Gmail](../../ui/src/MailView.tsx), [Calendar](../../ui/src/CalendarView.tsx), [filtering](../../ui/src/FilterView.tsx) and [assistant](../../ui/src/AssistantView.tsx). Keep real provider capabilities explicit. Start with source lists, available snippets, Gmail code copying and rules, SMS replies, event creation and the existing assistant window. Preserve the [regression checks](../review/README.md#regression-checks-for-the-p1-fixes).
-3. **Add shared behavior.** Define stable identities, local read overrides, category persistence, search coverage and reminder acknowledgement before enabling live cross-source counts. Add request detection, time disambiguation and availability checks before enabling suggestions. Voicemail, invitations, shared assistant history and proposal synchronization need separate provider or storage work. Hide unsupported actions outside preview mode.
+1. **Shell with fixtures (implemented).** Start with the shared theme setting and both palettes. Build navigation, list/reader switch, context pane and compact sheets around one selection model. Store scope, filters, ordered item IDs, active ID and return focus together. Derive context from the active item and account. Exercise the illustrated five-row scenario locally in Light and Dark. Label mock content **Preview** and keep external actions inert.
+2. **Connect existing surfaces ([current coverage](live-workspace.md)).** Adapt [texts](../../ui/src/App.tsx), [Gmail](../../ui/src/MailView.tsx), [Calendar](../../ui/src/CalendarView.tsx), [filtering](../../ui/src/FilterView.tsx) and [assistant](../../ui/src/AssistantView.tsx). Keep real provider capabilities explicit. Start with source lists, available snippets, Gmail code copying and rules, SMS replies, event creation and the existing assistant window. Preserve the [regression checks](../review/README.md#regression-checks-for-the-p1-fixes).
+3. **Add shared behavior (proposed).** Define stable identities, local read overrides, category persistence, search coverage and reminder acknowledgement before enabling live cross-source counts. Add request detection, time disambiguation and availability checks before enabling suggestions. Voicemail, invitations, shared assistant history and proposal synchronization need separate provider or storage work. Hide unsupported actions outside preview mode.
 
 ### Acceptance scenarios for the future UI
 

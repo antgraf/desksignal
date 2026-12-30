@@ -1,11 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { agenda, type Item, type PreviewProps } from "./previewModel";
-import "./preview-content.css";
-
-function Avatar({ item }: { item: Item }) {
-  const initials = item.sender.split(" ").slice(0, 2).map(part => part[0]).join("");
-  return <span className="pc-avatar" data-tone={item.id} aria-hidden="true">{initials}</span>;
-}
+import { agenda, type PreviewProps } from "./previewModel";
+import { type Item } from "./workspaceModel";
+import { Avatar, Rows } from "./Rows";
 
 function CopyCode() {
   const [copied, setCopied] = useState(false);
@@ -40,31 +36,10 @@ function ItemList({ title, items, oldest, toggleSort, open, otherUnread, navigat
         </select>
       </div>
       {items.length === 0 && <p className="pc-empty">{today ? "Nothing needs attention." : "No items in this preview."}</p>}
-      <ul className="pc-rows" onKeyDown={event => {
-        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-        const row = (event.target as HTMLElement).closest("li");
-        const next = event.key === "ArrowDown" ? row?.nextElementSibling : row?.previousElementSibling;
-        event.preventDefault();
-        next?.querySelector<HTMLButtonElement>("[data-item-id]")?.focus();
-      }}>
-        {items.map(item => (
-          <li className="pc-row" key={item.id}>
-            <button className="pc-body" data-item-id={item.id} onClick={() => open(item)}>
-              <span className="pc-dot">{item.unread && <span className="pc-hidden">Unread</span>}</span>
-              <Avatar item={item} />
-              <span className="pc-summary">
-                <span><strong>{item.sender}</strong> <span className="pc-meta">{item.source}</span></span>
-                <span>{item.preview}</span>
-              </span>
-              <span className="pc-meta">{item.time}</span>
-            </button>
-            {item.id === "bank" ? <CopyCode /> :
+      <Rows items={items} open={open} action={item => item.id === "bank" ? <CopyCode /> :
               <button className="pc-button" onClick={() => open(item, item.source === "Text")}>
                 {item.source === "Text" ? "Reply" : "Open"}
-              </button>}
-          </li>
-        ))}
-      </ul>
+              </button>} />
       {today && (
         <div className="pc-other">
           <span className="pc-muted">{otherUnread} other unread {otherUnread === 1 ? "message" : "messages"}</span>

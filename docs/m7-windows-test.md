@@ -14,11 +14,11 @@ Test the separate host and optional Google Messages archives, license notices an
 
 1. Extract the host alone outside any checkout. Verify it starts without any text features or account warning. Quit, then extract the plugin zip into the host folder.
 2. Confirm `README.md`, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, and `licenses\` are present.
-3. Start `DeskSignal.exe`, open it from the tray and choose **Live controls** from the **Today** preview.
+3. Start `DeskSignal.exe`, open it from the tray and choose **Connections** in the workspace.
 4. **Pass:** the first-run card **Google Messages account risk** is visible. It says web automation can conflict with Google's Terms of Service and can put the account at risk. It also says a text is sent only when you choose Send or Confirm.
 5. Choose **I understand the account risk**.
 6. **Pass:** the first-run card goes away. The Messages section still says sends stay under your control.
-7. Quit and start DeskSignal again. Reopen **Live controls**.
+7. Quit and start DeskSignal again. Reopen **Connections**.
 8. **Pass:** the first-run card does not return. The standing Messages warning remains.
 
 ## Friend setup

@@ -8,23 +8,24 @@ Desktop **communications control plane** for Gmail and Android SMS/RCS: triage n
 
 ## Status
 
-DeskSignal works without text messaging. To add it, [install the separate Google Messages plugin](docs/plugins/README.md). With the plugin ready you can read conversations, reply, manage sender rules and copy codes. Pairing and sign-out are available in Live controls → Connections. The earlier standalone helper passed a paired-phone trial. The new plugin still needs the [Windows device checks](docs/m2-windows-test.md).
+DeskSignal works without text messaging. To add it, [install the separate Google Messages plugin](docs/plugins/README.md). With the plugin ready you can read conversations, reply, manage sender rules and copy codes. Pairing and sign-out are available in Connections. The earlier standalone helper passed a paired-phone trial. The new plugin still needs the [Windows device checks](docs/m2-windows-test.md).
 
 The desktop app can also connect Google Calendar, create an event on the primary calendar, and raise a local reminder notification. Calendar tokens stay in the OS secret store.
 
-Local builds include the [Google pilot](docs/google-pilot.md) Desktop OAuth client ID by default. In **Live controls → Connect Google**, save the matching client secret once on this PC, then connect Gmail and Calendar together or separately. Windows Credential Manager stores the secret and tokens outside settings backups. Gmail uses the read-only API with local rules and code detection by default. Enable mail sharing during sign-in to use AI filtering and assistant mail tools. The [public release zip](docs/install.md#google-sign-in) uses advanced setup with custom OAuth or a Gmail IMAP app password. Message bodies are not logged.
+Local builds include the [Google pilot](docs/google-pilot.md) Desktop OAuth client ID by default. In **Connections → Connect Google**, save the matching client secret once on this PC, then connect Gmail and Calendar together or separately. Windows Credential Manager stores the secret and tokens outside settings backups. Gmail uses the read-only API with local rules and code detection by default. Enable mail sharing during sign-in to use AI filtering and assistant mail tools. The [public release zip](docs/install.md#google-sign-in) uses advanced setup with custom OAuth or a Gmail IMAP app password. Message bodies are not logged.
 
 With sharing enabled, DeskSignal can send unmatched Gmail and SMS directly to [TypeSafe Jev](https://docs.typesafe.ai/introduction/quickstart). It redacts detected codes and secrets first. [Save a TypeSafe API key](docs/install.md#jev-filtering) in the OS secret store to enable cloud classification. When Jev is unavailable, rules still apply and eligible messages wait for retry.
 
 The assistant window chats through an OpenAI-compatible endpoint. The user sets the base URL, model id, and API key. Ollama is optional. Tools list mail, SMS, and calendar events, surface a one-time code locally, and propose a calendar event or SMS reply. Create and send wait for confirmation. Codes are redacted before chat context is sent to the model. The chat key stays in the OS secret store.
 
-The Windows host includes the [install guide](docs/install.md). Google Messages is a separate download. With that plugin installed, the first time you open **Live controls**, DeskSignal asks you to acknowledge the account risk of automating Google Messages. This acknowledgment stays in the local database and is excluded from settings backups. Sending a text always requires your confirmation.
+The Windows host includes the [install guide](docs/install.md). Google Messages is a separate download. With that plugin installed, the first time you open **Connections**, DeskSignal asks you to acknowledge the account risk of automating Google Messages. This acknowledgment stays in the local database and is excluded from settings backups. Sending a text always requires your confirmation.
 
 The day-long run, including PC sleep and the phone going offline, is postponed until the first prototype is ready.
 
 See:
 
 - [Optional plugin architecture](docs/adr/0001-optional-integrations.md) and [installation and developer guide](docs/plugins/README.md) — separate Messages distribution, version negotiation, schemas and test fixtures
+- [Live workspace and feature gaps](docs/ux/live-workspace.md) — connected controls, data coverage and missing provider functionality
 - [Desktop UX vision](docs/ux/README.md) — proposed navigation, screen designs, interaction rules and implementation sequence
 - [`docs/install.md`](docs/install.md) — install from GitHub and sign in
 - [`docs/v0.1.0-release-notes.md`](docs/v0.1.0-release-notes.md) — 0.1.0 release notes
@@ -46,17 +47,20 @@ See:
 
 The core is the `desksignal-core` crate. It owns SQLite, settings, and the ports for tray, autostart, notifications, and secrets. `src-tauri` is the Windows tray shell.
 
-### Try the workspace preview
+### Use the workspace
 
-After starting DeskSignal, click the tray icon to open **Today** with sample data.
-Choose **Live controls** to use real accounts and **Preview workspace** to return.
-Hiding and reopening the window preserves the current view. Explore Today,
-search sample messages and events with Ctrl+K, or, with a ready messaging plugin, open the text from Maya and
-try **Suggest 15:30**. Use **Menu** and **Details** on smaller windows. Esc closes
-the top layer. Exiting clears preview drafts and read state. Copying is simulated,
-sending is disabled and no sample data goes to providers. Existing live controls
-remain in the main window. See the [UX handoff](docs/ux/README.md#implementation-handoff)
-for the next integration steps.
+Click the tray icon for **Today**. It shows today's loaded messages except
+silenced ones. Use **Connections** for sign-in and pairing, **Mail** for inbox
+snippets, **Texts** for supported conversations and **Schedule** for events
+and reminders. Open **Rules & filtering** to manage sender rules and Jev.
+**Ask assistant** opens the separate chat window. Press Ctrl+K to search
+loaded items and Alt+Left to return from a reader. Use **Menu** and **Details**
+on narrower windows. Hiding and reopening the window preserves the view.
+
+See [what works and what is missing](docs/ux/live-workspace.md) for data limits,
+unsupported features and recovery. **Settings → Preview workspace** opens
+the separate sample scenario. Its counts, conflicts and suggested replies
+are fictional. Copying is simulated and sending is disabled.
 
 ### Preferences on Windows
 

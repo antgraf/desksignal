@@ -13,8 +13,8 @@ This build adds a quick assistant window. Gmail, Google Calendar, SMS, rules, an
 
 ## Save chat settings
 
-1. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
-2. Choose **Open assistant**, or use **Open assistant** on the tray menu.
+1. Start `DeskSignal.exe` and open it from the tray.
+2. Choose **Assistant**, or use **Open assistant** on the tray menu.
 3. Leave **OpenAI-compatible cloud** selected. Enter the base URL and model id. Choose **Save chat settings**.
 4. Paste the chat API key and choose **Save chat key**.
 5. **Pass:** the window says the key is saved. Windows Credential Manager holds `chat.api_key` under `DeskSignal`. The key is not in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.
@@ -30,7 +30,7 @@ This build adds a quick assistant window. Gmail, Google Calendar, SMS, rules, an
 6. Ask the assistant to list upcoming calendar events.
 7. Ask it to create a short event a few minutes from now.
 8. **Pass:** the event is not created until you choose **Confirm**. After confirm, it appears in Google Calendar and a local reminder is stored.
-9. Open one thread in Live controls, then ask it to draft an SMS reply.
+9. Open one thread in **Texts**, then ask it to draft an SMS reply.
 10. **Pass:** nothing is sent until you choose **Confirm**. Dismiss leaves the conversation unchanged.
 
 ## Ollama
