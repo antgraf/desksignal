@@ -25,7 +25,7 @@ export function Rows<T extends Item>({ items, open, action }: {
             <span className="pc-dot">{item.unread && <span className="pc-hidden">Unread</span>}</span>
             <Avatar item={item} />
             <span className="pc-summary">
-              <span><strong>{item.sender}</strong> <span className="pc-meta">{item.source}</span></span>
+              <span><strong>{item.sender}</strong> <span className="pc-meta">{item.provider || item.source}</span></span>
               <span>{item.preview}</span>
             </span>
             <span className="pc-meta">{item.time}</span>

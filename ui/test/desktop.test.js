@@ -121,7 +121,7 @@ async function desktop(t, options = {}) {
           case "filter_clear_typesafe_key": window.typeSafeKey = null; return filterStatus();
           case "open_typesafe_console": window.consoleOpened = true; return;
           case "calendar_status":
-            if (options.calendarError) {
+            if (options.calendarError || window.calendarUnavailable) {
               options.calendarError = false;
               throw new Error("Calendar unavailable");
             }
@@ -144,7 +144,7 @@ async function desktop(t, options = {}) {
           case "plugin_control": window.helperState = "signed_out"; return;
           case "refresh_status": return { state: window.helperState };
           case "list_conversations":
-            return ["Alpha", "Beta"].map((name, i) => ({
+            return (window.listedNames ?? ["Alpha", "Beta"]).map((name, i) => ({
               conversationId: String(i + 1), name, accountPath: window.accountPath,
               snippet: "Conversation preview", unread: false, muted: false, time: "12:00",
             }));
@@ -159,7 +159,7 @@ async function desktop(t, options = {}) {
           case "send_reply":
             window.sends.push(args);
             if (options.delaySend) await new Promise(resolve => { window.releaseSend = resolve; });
-            return { status: args.conversationId === "1" ? "unknown" : "sent" };
+            return { status: options.sendStatus ?? (args.conversationId === "1" ? "unknown" : "sent") };
           default: throw new Error("Unexpected command " + command);
         }
       },
@@ -732,7 +732,7 @@ function live() {
       rules: [{ id: 1, action: "silence", field: "from", pattern: "sales@example.org" }],
     },
     incoming: [{ id: 7, conversationId: "2", sender: "Beta", body: "Your code is 835219", otp: "835219",
-      action: "otp", filterSource: "otp", receivedAt }],
+      action: "otp", filterSource: "rule", receivedAt }],
     calendar: "connected",
     events: [
       { id: "e1", title: "Studio booking", description: "Conference room B",
@@ -758,6 +758,7 @@ test("live Today, masked clipboard actions, search and scoped mail rules use the
   await copy.click();
   await main.getByText("Code copied.").waitFor();
   assert.deepEqual(await page.evaluate(() => window.copies), ["325987"]);
+  await main.getByText("Code copied.").waitFor({ state: "hidden" });
   await click("Mail");
   await click("Refresh mail");
   assert.equal(await main.locator("[data-item-id]").count(), 4);
@@ -784,6 +785,7 @@ test("live Today, masked clipboard actions, search and scoped mail rules use the
 test("incoming texts use their own OTP, sender rule and matching listed conversation", async t => {
   const { page, click, sends, reply } = await desktop(t, live());
   await page.locator('[data-item-id="incoming-7"]').click();
+  await page.getByText("Current action · otp · rule").waitFor();
   await click("Copy code");
   await click("Always notify");
   await click("Apply rule");
@@ -792,6 +794,7 @@ test("incoming texts use their own OTP, sender rule and matching listed conversa
   ]);
   await click("Find conversation");
   await click("Open conversation with Beta");
+  await page.getByLabel("Reply to Beta · Google Messages").waitFor();
   await reply.fill("Confirm the studio");
   await page.keyboard.press("Enter");
   assert.deepEqual(await sends(), []);
@@ -852,4 +855,82 @@ test("live drafts require a fresh read of the same recipient, and uncertain send
   await page.locator('[data-item-id="thread-1"]').click();
   assert.equal(await reply.inputValue(), "");
   assert.equal((await sends()).length, 1);
+});
+
+test("bounded conversation pages keep drafts only for the same verified recipient", async t => {
+  const { page, click, reply } = await alpha(t);
+  const row = page.locator('[data-item-id="thread-1"]');
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.evaluate(() => { window.listedNames = []; });
+  await click("List conversations");
+  await row.waitFor({ state: "detached" });
+  await page.evaluate(() => { window.listedNames = ["Alpha"]; });
+  await click("List conversations");
+  await row.click();
+  assert.equal(await reply.inputValue(), "Alpha draft");
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.evaluate(() => { window.listedNames = [" "]; });
+  await click("List conversations");
+  assert.equal(await row.locator("strong").innerText(), "1");
+  await row.click();
+  assert.equal(await page.getByLabel("Reply to 1 · Google Messages").inputValue(), "");
+});
+
+test("a failed send remains visible over a long list even after leaving the reader", async t => {
+  const { page, click, sends } = await alpha(t, { delaySend: true, sendStatus: "failed" });
+  await click("Send reply");
+  await page.waitForFunction(() => !!window.releaseSend);
+  await click("Connections");
+  await page.evaluate(() => window.releaseSend());
+  const alert = page.getByRole("alert").filter({ hasText: "A text failed to send" });
+  await alert.waitFor();
+  assert.ok(await alert.evaluate(el => el.parentElement.clientHeight >= el.offsetHeight));
+  await click("Dismiss");
+  assert.equal((await sends()).length, 1);
+});
+
+test("a mail account change cannot dismiss an active text draft", async t => {
+  const { page, reply } = await alpha(t, live());
+  await page.evaluate(() => { window.mailbox = {}; });
+  await page.getByText("Gmail · disconnected", { exact: true }).waitFor();
+  assert.equal(await reply.inputValue(), "Alpha draft");
+});
+
+test("a status retry after event creation keeps reminder-only recovery", async t => {
+  const { page, click } = await desktop(t, { pilot: true, calendar: "partial" });
+  await click("Schedule");
+  await click("New event");
+  await page.getByLabel("Title", { exact: true }).fill("Recovery");
+  await page.getByLabel("Start", { exact: true }).fill("2030-01-03T10:00");
+  await page.getByLabel("End", { exact: true }).fill("2030-01-03T11:00");
+  await click("Create event and reminder");
+  await page.getByText(/Google created/).waitFor();
+  await page.evaluate(() => { window.calendarUnavailable = true; });
+  await click("Schedule");
+  await click("Refresh calendar");
+  await click("Connections");
+  await page.evaluate(() => { window.calendarUnavailable = false; });
+  await click("Retry Calendar status");
+  await click("Event saved · Resolve local reminder →");
+  await click("Retry local reminder");
+  assert.deepEqual(await page.evaluate(() => [window.creates.length, window.retries.length]), [1, 1]);
+});
+
+test("a Calendar disconnect clears the previous Google authorization report", async t => {
+  const { page, click } = await desktop(t, { pilot: true });
+  await click("Continue with Google");
+  const report = page.getByText("Gmail and Calendar", { exact: true });
+  await report.waitFor();
+  await click("Disconnect");
+  await page.getByRole("button", { name: "Connect Calendar", exact: true }).waitFor();
+  assert.equal(await report.count(), 0);
+});
+
+test("Up next drops ended events on focus even without a network refresh", async t => {
+  const { page } = await desktop(t, live());
+  await page.getByRole("heading", { name: "Studio booking" }).waitFor();
+  await page.clock.setFixedTime(new Date("2030-01-03T10:10:00Z"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("heading", { name: "Site visit" }).waitFor();
+  assert.equal(await page.getByText("Studio booking").count(), 0);
 });

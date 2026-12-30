@@ -35,7 +35,10 @@ export function GoogleSetup({ gmailStatus, calendarStatus, refresh, onAdvanced }
         (canAddCalendar && previous.current.calendarStatus === "connected")) {
       setReport("");
     }
-    previous.current = { gmailStatus, calendarStatus };
+    // A status refresh may pass through checking or unavailable between
+    // authorization and disconnect. Keep the last settled service state.
+    if (gmailStatus !== "checking" && gmailStatus !== "unavailable") previous.current.gmailStatus = gmailStatus;
+    if (calendarStatus !== "checking" && calendarStatus !== "unavailable") previous.current.calendarStatus = calendarStatus;
   }, [gmailStatus, calendarStatus]);
 
   async function checkSecret() {

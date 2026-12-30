@@ -2,6 +2,7 @@ export type Item = {
   id: string;
   sender: string;
   source: "Email" | "Text" | "Event";
+  provider?: string;
   preview: string;
   time: string;
   unread: boolean;

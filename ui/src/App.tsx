@@ -411,6 +411,7 @@ export function App() {
   }
 
   const sms = {
+    provider: provider ? providers.length > 1 ? provider.name + " · " + provider.id : provider.name : "",
     status: provider ? STATE_TEXT[phase] ?? phase : snapshot?.plugins.length ? "Check connections" : undefined,
     issue: provider?.issue, session: session.current, risk,
     read: ready && has("threads.read"), reply: ready && has("threads.reply"),
@@ -426,6 +427,9 @@ export function App() {
           {snapshotError && <p className="error" role="alert">{snapshotError} <button className="pc-link" onClick={() => void load()}>Retry status</button></p>}
           {error && <p className="error" role="alert">{error}</p>}
           {threads.unconfirmed && <p className="error" role="alert">Not confirmed. It may have been sent. Check the conversation before sending again.</p>}
+          {threads.failed && <p className="error" role="alert">A text failed to send. Check {sms.provider}.{" "}
+            <button className="pc-link" onClick={threads.dismissFailure}>Dismiss</button>
+          </p>}
         </>} />
       <dialog ref={dialog} aria-labelledby="transfer-title">
         <div className="card">

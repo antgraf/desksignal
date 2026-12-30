@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { useMail } from "./MailView";
 import { ConversationReader } from "./Threads";
 import { Avatar } from "./Rows";
@@ -8,6 +8,11 @@ type Open = (item: LiveItem, reply?: boolean) => void;
 
 function CopyCode({ code }: { code: string }) {
   const [state, setState] = useState<"idle" | "busy" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state !== "copied") return;
+    const timer = window.setTimeout(() => setState("idle"), 1500);
+    return () => window.clearTimeout(timer);
+  }, [state]);
   async function copy() {
     setState("busy");
     try {
@@ -68,12 +73,13 @@ export function Reader({ active, order, title, back, open, reply, mail, sms, thr
       <Avatar item={active} />
       <div>
         <h1 tabIndex={-1}>{active.sender}</h1>
-        <p className="pc-meta">{active.source} · {active.kind === "thread" ? active.data.time :
+        <p className="pc-meta">{active.provider || active.source} · {active.kind === "thread" ? active.data.time :
           localTime(active.kind === "event" ? active.data.start : active.data.receivedAt, true)}</p>
       </div>
     </div>
     {active.kind === "thread" ? (
-      <ConversationReader threads={sms.threads} recipient={active.data} canReply={sms.reply} focusReply={reply} />
+      <ConversationReader threads={sms.threads} recipient={active.data} provider={sms.provider}
+        canReply={sms.reply} focusReply={reply} />
     ) : active.kind === "event" ? (
       <div className="pc-excerpt">
         <p className="pc-muted">Primary calendar · Local time</p>
@@ -96,7 +102,9 @@ export function Reader({ active, order, title, back, open, reply, mail, sms, thr
             </>}
         </div>}
         <h2>Sender rules</h2>
-        <p className="pc-muted">Current action · {active.data.action}</p>
+        <p className="pc-muted">Current action · {active.data.action}
+          {active.kind === "incoming" && active.data.filterSource && " · " + active.data.filterSource}
+        </p>
         {rule ? <>
           <p>Apply “{rule === "silence" ? "Silence sender" : rule === "notify" ? "Always notify" : "Treat as code"}” to {active.sender}?</p>
           <div className="row">

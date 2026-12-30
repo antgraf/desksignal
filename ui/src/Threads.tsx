@@ -39,16 +39,21 @@ type Thread = {
   sendNote: string | null;
 };
 
-function draftKey(item: Conversation) {
-  return JSON.stringify([item.conversationId, item.name]);
+export function recipientLabel(item: Conversation) {
+  return item.name.trim() || item.conversationId;
+}
+
+function sameRecipient(a: Conversation, b: Conversation) {
+  return a.conversationId === b.conversationId && a.name === b.name;
 }
 
 export function useThreads(handle: string | undefined, busy: boolean, run: (action: () => Promise<void>) => Promise<void>) {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [thread, setThread] = useState<Thread | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const [failed, setFailed] = useState(false);
   const session = useRef(0);
-  const drafts = useRef(new Map<string, string>());
+  const drafts = useRef(new Map<string, { name: string; reply: string }>());
   const { recipient, reply = "" } = thread ?? {};
 
   function clear() {
@@ -56,11 +61,14 @@ export function useThreads(handle: string | undefined, busy: boolean, run: (acti
     drafts.current.clear();
     setConversations(null);
     setThread(null);
+    setFailed(false);
   }
 
   function edit(reply: string) {
     if (!thread || busy || unconfirmed) return;
-    drafts.current.set(draftKey(thread.recipient), reply);
+    const { conversationId, name } = thread.recipient;
+    if (reply) drafts.current.set(conversationId, { name, reply });
+    else drafts.current.delete(conversationId);
     setThread({ ...thread, reply });
   }
 
@@ -70,11 +78,12 @@ export function useThreads(handle: string | undefined, busy: boolean, run: (acti
       const current = session.current;
       const next = await invoke<Conversation[]>("list_conversations", {handle});
       if (current !== session.current) return;
-      if (recipient && !next.some(item =>
-        item.name === recipient.name && item.conversationId === recipient.conversationId
-      )) setThread(null);
-      const valid = new Set(next.map(draftKey));
-      for (const key of drafts.current.keys()) if (!valid.has(key)) drafts.current.delete(key);
+      if (recipient && !next.some(item => sameRecipient(item, recipient))) setThread(null);
+      // Absence from a bounded list doesn't mean the conversation is gone.
+      for (const item of next) {
+        const saved = drafts.current.get(item.conversationId);
+        if (saved && saved.name !== item.name) drafts.current.delete(item.conversationId);
+      }
       setConversations(next);
     });
   }
@@ -88,7 +97,9 @@ export function useThreads(handle: string | undefined, busy: boolean, run: (acti
       const { messages, selection } = await invoke<{ messages: SmsMessage[]; selection: string }>("list_messages", { handle, conversationId });
       if (current === session.current) {
         setUnconfirmed(false);
-        setThread({ recipient, selection, messages, reply: drafts.current.get(draftKey(recipient)) ?? "", sendNote: null });
+        const saved = drafts.current.get(conversationId);
+        const reply = saved?.name === recipient.name ? saved.reply : "";
+        setThread({ recipient, selection, messages, reply, sendNote: null });
       }
     });
   }
@@ -102,7 +113,8 @@ export function useThreads(handle: string | undefined, busy: boolean, run: (acti
       // Even if the helper stopped mid-send, keep a content-free warning visible.
       setUnconfirmed(result.status === "unknown");
       if (current !== session.current) return;
-      drafts.current.delete(draftKey(thread.recipient));
+      if (result.status === "failed") setFailed(true);
+      drafts.current.delete(conversationId);
       if (result.status === "unknown") {
         setThread({ ...thread, sendNote: null });
       } else {
@@ -114,18 +126,19 @@ export function useThreads(handle: string | undefined, busy: boolean, run: (acti
     });
   }
 
-  return { conversations, thread, busy, unconfirmed, clear, edit, list, open, send };
+  return { conversations, thread, busy, unconfirmed, failed, dismissFailure: () => setFailed(false),
+    clear, edit, list, open, send };
 }
 
 export type Threads = ReturnType<typeof useThreads>;
 
-export function ConversationReader({ threads, recipient, canReply, focusReply }: {
-  threads: Threads; recipient: Conversation; canReply: boolean; focusReply: boolean;
+export function ConversationReader({ threads, recipient, provider, canReply, focusReply }: {
+  threads: Threads; recipient: Conversation; provider: string; canReply: boolean; focusReply: boolean;
 }) {
   const { thread, busy, unconfirmed, edit, send } = threads;
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const loaded = thread && draftKey(thread.recipient) === draftKey(recipient) ? thread : null;
+  const loaded = thread && sameRecipient(thread.recipient, recipient) ? thread : null;
 
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
@@ -138,13 +151,15 @@ export function ConversationReader({ threads, recipient, canReply, focusReply }:
       {loaded.messages.map(message => (
         <div key={message.messageId} className={message.outgoing ? "pc-out" : ""}>
           <p>{message.text}</p>
-          <span className="pc-meta">{message.outgoing ? "You" : "Them"} · {message.time}</span>
+          <span className="pc-meta">{message.outgoing ? "You" : "Them"} · {message.time}
+            {message.outgoing && message.status && " · " + message.status}
+          </span>
         </div>
       ))}
     </div>
     {loaded.sendNote && <p role="status">{loaded.sendNote}</p>}
     {canReply && <div className="pc-composer">
-      <label className="pc-meta" htmlFor="reply">Reply to {recipient.name}</label>
+      <label className="pc-meta" htmlFor="reply">Reply to {recipientLabel(recipient)} · {provider}</label>
       <textarea ref={input} id="reply" rows={2} disabled={busy || unconfirmed}
         value={loaded.reply} onChange={e => edit(e.target.value)} />
       <div>

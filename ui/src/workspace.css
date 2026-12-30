@@ -12,6 +12,7 @@
 
 .workspace-alerts:empty { display: none; }
 .workspace-alerts {
+  flex-shrink: 0;
   padding: 8px 20px;
   background: var(--conflict);
   color: var(--conflict-text);

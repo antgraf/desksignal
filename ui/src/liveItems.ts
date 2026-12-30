@@ -1,9 +1,10 @@
 import type { CalendarEvent } from "./CalendarView";
 import type { MailMessage } from "./MailView";
-import type { Conversation, StoredEvent, Threads } from "./Threads";
+import { recipientLabel, type Conversation, type StoredEvent, type Threads } from "./Threads";
 import type { Folder, Item } from "./workspaceModel";
 
 export type Texts = {
+  provider: string;
   status?: string;
   issue?: string;
   session: number;
@@ -46,13 +47,13 @@ export function liveItems(messages: MailMessage[], sms: Texts, events: CalendarE
   }));
   const incoming = (sms.receive ? sms.events : []).map<LiveItem>(data => ({
     kind: "incoming", data, id: "incoming-" + data.id, source: "Text", sender: data.sender,
-    preview: mask(data.body), stamp: Date.parse(data.receivedAt),
+    provider: sms.provider, preview: mask(data.body), stamp: Date.parse(data.receivedAt),
     time: localTime(data.receivedAt), unread: false,
   }));
   // Thread times are localized display strings. Keep the provider's order.
   const threads = (sms.read ? sms.threads.conversations ?? [] : []).map<LiveItem>(data => ({
-    kind: "thread", data, id: "thread-" + data.conversationId, source: "Text", sender: data.name,
-    preview: mask(data.snippet), stamp: NaN, time: data.time, unread: data.unread,
+    kind: "thread", data, id: "thread-" + data.conversationId, source: "Text", sender: recipientLabel(data),
+    provider: sms.provider, preview: mask(data.snippet), stamp: NaN, time: data.time, unread: data.unread,
   }));
   const agenda = events.map<LiveItem>(data => ({
     kind: "event", data, id: "event-" + data.id, source: "Event", sender: data.title,

@@ -96,7 +96,6 @@ export function useCalendar({ manualSetup, revision, onStatus }: {
     ++generation.current;
     setStatus(null);
     setEvents([]);
-    setPending(null);
     setTitle("");
     setDescription("");
     setStart("");
@@ -111,6 +110,7 @@ export function useCalendar({ manualSetup, revision, onStatus }: {
       const next = await invoke<CalendarStatus>("calendar_status");
       if (current !== generation.current) return;
       setStatus(next);
+      if (!next.connected) setPending(null);
       onStatus(next.connected ? "connected" : "disconnected");
       return next;
     } catch (err) {
@@ -215,6 +215,7 @@ export function useCalendar({ manualSetup, revision, onStatus }: {
         throw err;
       }
       setEvents([]);
+      setPending(null);
       setNote("Google Calendar is connected.");
       await loadStatus();
     });
@@ -229,6 +230,7 @@ export function useCalendar({ manualSetup, revision, onStatus }: {
         await refreshAfterFailure();
         throw err;
       }
+      setPending(null);
       setNote("Google Calendar is disconnected.");
       await loadStatus();
     });

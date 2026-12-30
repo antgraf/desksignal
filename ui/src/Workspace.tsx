@@ -23,7 +23,7 @@ type Props = {
   assistant: () => void;
 };
 
-type Reading = { id: string; order: string[]; reply: boolean; scroll: number };
+type Reading = { id: string; order: string[]; reply: boolean; scroll: number; owner: string | number | null };
 
 export function Workspace({ mail, gmailStatus, calendar, calendarStatus, sms, connections,
   rules, settings, alerts, assistant }: Props) {
@@ -47,7 +47,8 @@ export function Workspace({ mail, gmailStatus, calendar, calendarStatus, sms, co
   }, []);
 
   const connected = calendarStatus === "connected";
-  const { nodes, all, agenda, threads } = liveItems(mail.inbox?.messages ?? [], sms, connected ? calendar.events : []);
+  const upcoming = connected ? calendar.events.filter(event => Date.parse(event.end) > +now) : [];
+  const { nodes, all, agenda, threads } = liveItems(mail.inbox?.messages ?? [], sms, upcoming);
   const folders = flatten(nodes);
   const byId = new Map(all.map(item => [item.id, item]));
   const folder = folders.find(node => node.id === scope);
@@ -56,16 +57,23 @@ export function Workspace({ mail, gmailStatus, calendar, calendarStatus, sms, co
   const page = needle ? "search" : scope;
   const schedule = page === "schedule" || page === "upcoming";
   const title = needle ? "Search results" : scope === "create" ? "New event" : folder?.label ?? "Texts";
-  const items = needle ? all.filter(item => [item.sender, item.preview, item.source].some(field =>
+  const items = needle ? all.filter(item => [item.sender, item.preview, item.source, item.provider ?? ""].some(field =>
     field.toLowerCase().includes(needle))) : (folder?.items ?? []).map(item => byId.get(item.id)!);
   const sortable = !needle && !textList && items.length > 1;
   if (sortable) items.sort((a, b) => (oldest ? 1 : -1) * (a.stamp - b.stamp));
-  const active = reading && byId.get(reading.id);
+  function owner(item: LiveItem) {
+    if (item.kind === "mail") return mail.inbox?.email ?? null;
+    if (item.kind === "event") return null;
+    return sms.session;
+  }
+  const selected = reading && byId.get(reading.id);
+  const active = selected && owner(selected) === reading?.owner ? selected : undefined;
   const order = reading?.order.flatMap(id => byId.get(id) ?? []) ?? [];
 
-  // Never retain a snapshot of private items in the navigation history.
+  // Clear cross-source searches on account changes. Keep a reader on an
+  // unaffected source open, without retaining other sessions' navigation IDs.
   useLayoutEffect(() => {
-    setReading(undefined);
+    setReading(current => current && { ...current, order: [current.id] });
     setQuery("");
   }, [mail.inbox?.email, sms.session, connected]);
   useLayoutEffect(() => { warned.current = false; }, [sms.session]);
@@ -103,7 +111,7 @@ export function Workspace({ mail, gmailStatus, calendar, calendarStatus, sms, co
     let rows = group ? folders.find(node => node.id === group)!.items.map(row => row.id)
       : reading?.order ?? items.map(row => row.id);
     if (!rows.includes(item.id)) rows = (item.kind === "event" ? agenda : threads).map(row => row.id);
-    setReading({ id: item.id, reply, order: rows,
+    setReading({ id: item.id, owner: owner(item), reply, order: rows,
       scroll: group ? 0 : reading?.scroll ?? layout.center.current?.scrollTop ?? 0 });
     layout.dismiss();
     layout.focusBody("h1");
