@@ -1,6 +1,6 @@
 # DeskSignal M4 — Windows test
 
-This build creates Google Calendar events and local reminders. SMS from the previous build is still there. For the [Google pilot](google-pilot.md), use Connect Google instead of the Advanced Calendar setup below.
+This build creates Google Calendar events and local reminders. For the [Google pilot](google-pilot.md#add-the-other-service), use **Connect Google**. With Gmail already connected, choose **Connect Calendar** and verify the inbox stays connected. For the custom client tests below, choose **Advanced Google setup** if available.
 
 ## Before you start
 

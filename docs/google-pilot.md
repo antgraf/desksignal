@@ -8,9 +8,17 @@
 2. In **Live controls → Connect Google**, paste the matching **Google client secret** and choose **Save secret**. Use only the `client_secret` value for that Desktop app. Keep the full JSON file, your Google password and web server credentials out of this field.
 3. Select Gmail, Calendar or both. Choose **Continue with Google** and confirm the account and permissions in the browser. Check the authorization report and the connection status for each service. Allow time for the initial inbox load.
 
+### Add the other service
+
+Return to **Live controls → Connect Google**. If Calendar is connected, choose **Connect Gmail** and approve read-only inbox access in the browser. Mail stays local unless you opt into AI filtering and chat. If Gmail is connected, choose **Connect Calendar**. Both actions use the saved Desktop client and leave the existing connection in place. If Google grants only one permission, the same panel offers the remaining service again.
+
+If Gmail already has a saved sign-in but has not synced, use **Retry saved sign-in** in Gmail. For a separate custom OAuth client or IMAP app password, choose **Advanced Google setup**. **Back to Connect Google** returns to the shared flow.
+
+### Manage the saved client
+
 Windows Credential Manager keeps one secret per Desktop client ID across restarts and rebuilds. DeskSignal never displays the saved value or includes it in settings backups. Use **Manage secret** to replace or remove it. A replacement applies on the next sign-in or token refresh for connections made with this setting. Removing it leaves tokens and cached data in place and can prevent refresh. Use **Disconnect** to sign out. Disconnecting either service keeps the shared secret.
 
-Existing connections from older builds keep their saved credentials. To switch those to the new secret, disconnect and reconnect through **Connect Google**. You can add the second service separately. Advanced setup still supports a custom OAuth client and Gmail app passwords.
+Existing connections from older builds keep their saved credentials. To switch those to the new secret, disconnect and reconnect through **Connect Google**.
 
 ## Configure once as the maintainer
 

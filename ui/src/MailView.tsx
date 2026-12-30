@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { GmailStatus } from "./GoogleSetup";
 
 type MailMessage = {
   uid: number;
@@ -29,7 +30,9 @@ type MailSnapshot = {
   rules: MailRule[];
 };
 
-export function MailView({ onStatus }: { onStatus: (saved: boolean) => void }) {
+export function MailView({ manualSetup, revision: googleRevision, onStatus }: {
+  manualSetup: boolean; revision: number; onStatus: (status: GmailStatus) => void;
+}) {
   const [mail, setMail] = useState<MailSnapshot | null>(null);
   const [email, setEmail] = useState("");
   const [clientId, setClientId] = useState("");
@@ -43,6 +46,14 @@ export function MailView({ onStatus }: { onStatus: (saved: boolean) => void }) {
   const revision = useRef(0);
 
   useEffect(() => {
+    if (!manualSetup) {
+      clearSecrets();
+      setClientId("");
+      setEmail("");
+    }
+  }, [manualSetup]);
+
+  useEffect(() => {
     if (busy) return;
     const current = ++revision.current;
     let timer: number;
@@ -52,12 +63,14 @@ export function MailView({ onStatus }: { onStatus: (saved: boolean) => void }) {
         if (revision.current !== current) return;
         setSnapshotFailed(false);
         setMail(next);
-        onStatus(!!(next.hasSavedCredentials || next.connected || next.waitingForGoogle));
+        onStatus(next.waitingForGoogle ? "waiting" : next.connected ? "connected"
+          : next.hasSavedCredentials ? "saved" : "disconnected");
         if (next.email) setEmail((value) => value || next.email || "");
       } catch {
         if (revision.current !== current) return;
         setSnapshotFailed(true);
         setMail(null);
+        onStatus("unavailable");
       }
       timer = window.setTimeout(load, 1500);
     }
@@ -66,7 +79,7 @@ export function MailView({ onStatus }: { onStatus: (saved: boolean) => void }) {
       ++revision.current;
       window.clearTimeout(timer);
     };
-  }, [operation]);
+  }, [operation, googleRevision, onStatus]);
 
   async function run(action: () => Promise<void>) {
     // Invalidate a pending read before a command can change the account.
@@ -145,21 +158,26 @@ export function MailView({ onStatus }: { onStatus: (saved: boolean) => void }) {
     }
   }
 
+  const canConnect = mail && !mail.connected && !mail.waitingForGoogle && !mail.hasSavedCredentials;
+  // In shared mode the only sign-in prompt belongs to Connect Google.
+  if (!manualSetup && canConnect && !error && !mail.detail && !mail.email) return null;
+
   let status = "Not connected";
   if (snapshotFailed) status = "Can't read Gmail status. Retrying…";
   else if (!mail) status = "Checking Gmail status…";
   else if (mail.waitingForGoogle) status = "Waiting for Google sign-in";
   else if (mail.connected && mail.email) status = `Connected as ${mail.email}`;
   else if (busy) status = "Connecting to Gmail…";
+  else if (mail.hasSavedCredentials) status = "Gmail sign-in saved. Waiting for a successful sync.";
 
   return (
     <>
-      <section className="card">
+      <section className="card" id="gmail">
         <h2>Gmail</h2>
         <p role="status">{status}</p>
         {error ? <p role="alert" className="error">{error}</p> : null}
         {mail?.detail ? <p className="muted">{mail.detail}</p> : null}
-        {mail && !mail.connected && !mail.waitingForGoogle && !mail.hasSavedCredentials ? (
+        {manualSetup && canConnect ? (
           <details>
             <summary>Advanced Gmail setup · IMAP</summary>
             <label>

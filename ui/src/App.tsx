@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Preview } from "./Preview";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { GoogleSetup } from "./GoogleSetup";
+import { GoogleSetup, type ConnectionStatus, type GmailStatus } from "./GoogleSetup";
 import { CalendarView } from "./CalendarView";
 import { FilterView } from "./FilterView";
 import { MailView } from "./MailView";
@@ -91,11 +91,31 @@ const STATE_TEXT: Record<string, string> = {
 };
 
 export function App() {
-  const [pilot, setPilot] = useState(false);
-  const [hasMail, setHasMail] = useState(false);
-  const [hasCalendar, setHasCalendar] = useState(false);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => { void invoke<boolean>("google_configured").then(setPilot).catch(() => setPilot(false)); }, []);
+  const [pilot, setPilot] = useState<boolean | null>(null);
+  const [googleError, setGoogleError] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const [gmailStatus, setGmailStatus] = useState<GmailStatus>("checking");
+  const [calendarStatus, setCalendarStatus] = useState<ConnectionStatus>("checking");
+  const [mailRevision, setMailRevision] = useState(0);
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  const manualSetup = pilot === false || advanced;
+
+  function checkGoogle() {
+    setGoogleError(false);
+    void invoke<boolean>("google_configured").then(setPilot).catch(() => setGoogleError(true));
+  }
+  useEffect(checkGoogle, []);
+
+  function refreshGoogle(gmail: boolean, calendar: boolean) {
+    if (gmail) {
+      setGmailStatus("checking");
+      setMailRevision(n => n + 1);
+    }
+    if (calendar) {
+      setCalendarStatus("checking");
+      setCalendarRevision(n => n + 1);
+    }
+  }
   const [preview, setPreview] = useState(true);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const preferences = usePreferences();
@@ -317,8 +337,20 @@ export function App() {
           if (settings) requestAnimationFrame(() => document.getElementById("settings-heading")?.focus());
         }} />}
       </header>
-      {pilot && <GoogleSetup hasMail={hasMail} hasCalendar={hasCalendar}
-        refresh={() => setRevision(n => n + 1)} />}
+      {googleError && <section className="card">
+        <p role="alert">Could not check Google setup.</p>
+        <button type="button" onClick={checkGoogle}>Retry Google setup</button>
+      </section>}
+      {pilot && (advanced ? (
+        <section className="card">
+          <h2>Advanced Google setup</h2>
+          <p>Use your own credentials in <a href="#gmail">Gmail</a> or <a href="#calendar">Google Calendar</a> below.</p>
+          <button type="button" onClick={() => setAdvanced(false)}>Back to Connect Google</button>
+        </section>
+      ) : (
+        <GoogleSetup gmailStatus={gmailStatus} calendarStatus={calendarStatus}
+          refresh={refreshGoogle} onAdvanced={() => setAdvanced(true)} />
+      ))}
 
       {snapshot && providers.some(p => p.id === "google.messages") && !snapshot.messagesRiskAcknowledged ? (
         <section className="card warning" aria-labelledby="messages-risk-title">
@@ -540,8 +572,8 @@ export function App() {
 
       </>}
       <FilterView />
-      <MailView onStatus={setHasMail} />
-      <CalendarView pilot={pilot} revision={revision} onStatus={setHasCalendar} />
+      <MailView manualSetup={manualSetup} revision={mailRevision} onStatus={setGmailStatus} />
+      <CalendarView manualSetup={manualSetup} revision={calendarRevision} onStatus={setCalendarStatus} />
       <section className="card">
         <h2>Quick assistant</h2>
         <p className="muted">Open a separate chat window. Use tools for connected accounts.</p>
