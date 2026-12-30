@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { ConnectionStatus } from "./GoogleSetup";
 
 type CalendarStatus = {
   provider: string;
@@ -61,8 +62,8 @@ function localInputToRfc3339(value: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00${sign}${hh}:${mm}`;
 }
 
-export function CalendarView({ pilot, revision, onStatus }: {
-  pilot: boolean; revision: number; onStatus: (connected: boolean) => void;
+export function CalendarView({ manualSetup, revision, onStatus }: {
+  manualSetup: boolean; revision: number; onStatus: (status: ConnectionStatus) => void;
 }) {
   const [status, setStatus] = useState<CalendarStatus | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -79,10 +80,29 @@ export function CalendarView({ pilot, revision, onStatus }: {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (!manualSetup) {
+      setClientId("");
+      setClientSecret("");
+    }
+  }, [manualSetup]);
+
+  async function readStatus() {
+    try {
+      const next = await invoke<CalendarStatus>("calendar_status");
+      setStatus(next);
+      onStatus(next.connected ? "connected" : "disconnected");
+      return next;
+    } catch (err) {
+      setStatus(null);
+      setEvents([]);
+      onStatus("unavailable");
+      throw err;
+    }
+  }
+
   async function loadStatus() {
-    const next = await invoke<CalendarStatus>("calendar_status");
-    setStatus(next);
-    onStatus(next.connected);
+    const next = await readStatus();
     if (next.connected) {
       const listed = await invoke<CalendarEvent[]>("list_calendar_events");
       setEvents(listed);
@@ -95,6 +115,7 @@ export function CalendarView({ pilot, revision, onStatus }: {
 
   useEffect(() => {
     setError(null);
+    setNote(null);
     void loadStatus().catch((err) => setError(String(err)));
   }, [revision]);
 
@@ -121,8 +142,7 @@ export function CalendarView({ pilot, revision, onStatus }: {
     setStatus(null);
     setNote(null);
     setEvents([]);
-    const current = await invoke<CalendarStatus>("calendar_status");
-    setStatus(current);
+    const current = await readStatus();
     if (current.connected) {
       setNote("Calendar is connected. Verify the active Google account before creating events.");
     }
@@ -199,9 +219,10 @@ export function CalendarView({ pilot, revision, onStatus }: {
     });
   }
 
+  const showCalendar = manualSetup || status?.connected;
   return (
     <>
-      <section className="card">
+      {showCalendar && <section className="card" id="calendar">
         <h2>Google Calendar</h2>
         <p className="muted">
           Create an event on your primary calendar and keep a local reminder. Other calendar providers can use
@@ -209,10 +230,10 @@ export function CalendarView({ pilot, revision, onStatus }: {
         </p>
         <p>
           {status?.connected ? "Connected" : "Not connected"}
-          {!pilot && (status?.hasClient ? " · OAuth client saved" : " · OAuth client needed")}
+          {manualSetup && (status?.hasClient ? " · OAuth client saved" : " · OAuth client needed")}
         </p>
         {status?.detail ? <p className="muted">{status.detail}</p> : null}
-        <details open={!pilot}>
+        {manualSetup && <details open>
           <summary>Advanced Calendar setup</summary>
         <div className="setup">
           <p>Set up Google Calendar access:</p>
@@ -281,15 +302,15 @@ export function CalendarView({ pilot, revision, onStatus }: {
             Connect Google Calendar
           </button>
         </div>
-        </details>
+        </details>}
         <div className="row">
           <button type="button" className="secondary" disabled={busy || !status?.connected} onClick={() => void disconnect()}>
             Disconnect
           </button>
         </div>
-      </section>
+      </section>}
 
-      <section className="card">
+      {(showCalendar || pending) && <section className="card">
         <h2>Create event</h2>
         <label>
           Title
@@ -350,9 +371,10 @@ export function CalendarView({ pilot, revision, onStatus }: {
         )}
         {note ? <p className="muted">{note}</p> : null}
         {error ? <p className="error">{error}</p> : null}
-      </section>
+      </section>}
+      {!showCalendar && !pending && error && <p className="error" role="alert">{error}</p>}
 
-      <section className="card">
+      {showCalendar && <section className="card">
         <h2>Upcoming</h2>
         {events.length === 0 ? <p className="muted">No upcoming events loaded.</p> : null}
         <ul className="list">
@@ -365,9 +387,9 @@ export function CalendarView({ pilot, revision, onStatus }: {
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
 
-      <section className="card">
+      {(showCalendar || reminders.length > 0) && <section className="card">
         <h2>Local reminders</h2>
         {reminders.length === 0 ? <p className="muted">No local reminders yet.</p> : null}
         <ul className="list">
@@ -380,7 +402,7 @@ export function CalendarView({ pilot, revision, onStatus }: {
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
     </>
   );
 }

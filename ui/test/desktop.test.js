@@ -29,6 +29,9 @@ async function desktop(t, options = {}) {
     window.exports = [];
     window.creates = [];
     window.retries = [];
+    window.googleRequests = [];
+    let gmail = options.gmail ?? {};
+    let calendar = !!options.calendar;
     window.helperState = "ready";
     window.accountPath = "/web/u/0";
     window.riskAcknowledged = options.riskAcknowledged !== false;
@@ -55,7 +58,12 @@ async function desktop(t, options = {}) {
               issue: options.warning, chat: false, filtering: false
             }] };
           case "plugin_data": return { events: [], rules: [] };
-          case "google_configured": return !!options.pilot;
+          case "google_configured":
+            if (options.configError) {
+              options.configError = false;
+              throw new Error("Unavailable");
+            }
+            return !!options.pilot;
           case "google_has_client_secret":
             if (options.readError) {
               options.readError = false;
@@ -67,12 +75,21 @@ async function desktop(t, options = {}) {
             window.savedSecret = args.secret;
             return;
           case "google_clear_client_secret": window.savedSecret = null; return;
-          case "connect_google": window.googleArgs = args; return "Gmail only";
+          case "connect_google": {
+            window.googleArgs = args;
+            window.googleRequests.push(args);
+            const grant = options.grants?.shift() ?? args;
+            if (grant.denied) throw new Error("Google sign-in cancelled");
+            if (grant.gmail) gmail = { connected: true, hasSavedCredentials: true, email: "user@example.org" };
+            if (grant.events) calendar = true;
+            return grant.gmail ? (grant.events ? "Gmail and Calendar" : "Gmail only") : "Calendar only";
+          }
           case "acknowledge_messages_risk":
             if (options.failAcknowledgment) throw new Error("Could not save acknowledgment");
             window.riskAcknowledged = true;
             return;
-          case "mail_snapshot": return {};
+          case "mail_snapshot": return { messages: [], rules: [], ...gmail };
+          case "mail_disconnect": gmail = {}; return;
           case "sms_list_rules": return [];
           case "filter_status":
             if (options.filterError) {
@@ -86,7 +103,13 @@ async function desktop(t, options = {}) {
             return filterStatus();
           case "filter_clear_typesafe_key": window.typeSafeKey = null; return filterStatus();
           case "open_typesafe_console": window.consoleOpened = true; return;
-          case "calendar_status": return { connected: !!options.calendar, hasClient: true };
+          case "calendar_status":
+            if (options.calendarError) {
+              options.calendarError = false;
+              throw new Error("Calendar unavailable");
+            }
+            return { connected: calendar, hasClient: true };
+          case "disconnect_google_calendar": calendar = false; return;
           case "connect_google_calendar": throw new Error("No fresh refresh token");
           case "list_calendar_events": return [];
           case "list_calendar_reminders": return [];
@@ -203,14 +226,108 @@ test("Google secret is masked, saved separately, replaceable and removable", asy
   await input.fill("replacement");
   await click("Replace secret");
   await click("Continue with Google");
-  await page.getByText("Gmail only").waitFor();
+  await page.getByText("Gmail and Calendar", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => [window.savedSecret, window.patches, window.googleArgs]),
     ["replacement", [], { gmail: true, events: true, cloudMail: false }]);
   await click("Manage secret");
   await click("Remove secret");
   await page.getByRole("button", { name: "Save secret" }).waitFor();
   assert.equal(await page.evaluate(() => window.savedSecret), null);
-  assert.ok(await connect.isDisabled());
+  await click("Disconnect Gmail");
+  assert.ok(await page.getByRole("button", { name: "Connect Gmail", exact: true }).isDisabled());
+});
+
+test("Calendar already connected lets Gmail use the saved secret without manual credentials", async t => {
+  const { page, click } = await desktop(t, { pilot: true, absent: true, calendar: "connected" });
+  await page.getByText("Calendar · Connected", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel(/OAuth client|App password|Gmail address|Google client secret/).count(), 0);
+  assert.equal(await page.getByLabel(/Allow AI filtering and chat/).isChecked(), false);
+  await click("Connect Gmail");
+  await page.getByText("Connected as user@example.org").waitFor();
+  await page.getByText("Gmail · Connected", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.googleRequests),
+    [{ gmail: true, events: false, cloudMail: false }]);
+  assert.ok(await page.getByText("Calendar · Connected", { exact: true }).isVisible());
+  assert.equal(await page.getByRole("button", { name: "Connect Gmail", exact: true }).count(), 0);
+});
+
+test("Calendar first then Gmail honors explicit mail sharing and keeps Calendar", async t => {
+  const { page, click } = await desktop(t, { pilot: true });
+  await page.getByLabel(/Gmail · Read inbox/).uncheck();
+  await click("Continue with Google");
+  await page.getByLabel(/Allow AI filtering and chat/).check();
+  await click("Connect Gmail");
+  await page.getByText("Connected as user@example.org").waitFor();
+  await click("Disconnect Gmail");
+  await page.getByRole("button", { name: "Connect Gmail", exact: true }).waitFor();
+  await page.getByText("Gmail only", { exact: true }).waitFor({ state: "detached" });
+  assert.equal(await page.getByLabel(/Allow AI filtering and chat/).isChecked(), false);
+  assert.deepEqual(await page.evaluate(() => window.googleRequests), [
+    { gmail: false, events: true, cloudMail: false },
+    { gmail: true, events: false, cloudMail: true },
+  ]);
+});
+
+test("Gmail first then Calendar keeps the existing mailbox and requests Calendar alone", async t => {
+  const { page, click } = await desktop(t, { pilot: true });
+  await page.getByLabel(/Calendar · See upcoming/).uncheck();
+  await click("Continue with Google");
+  await click("Connect Calendar");
+  await page.getByText("Calendar · Connected", { exact: true }).waitFor();
+  assert.ok(await page.getByText("Connected as user@example.org").isVisible());
+  assert.deepEqual(await page.evaluate(() => window.googleRequests), [
+    { gmail: true, events: false, cloudMail: false },
+    { gmail: false, events: true, cloudMail: false },
+  ]);
+});
+
+test("partial consent and denial offer only the missing service for retry", async t => {
+  const { page, click } = await desktop(t, { pilot: true, grants: [{ events: true }, { denied: true }] });
+  await click("Continue with Google");
+  await page.getByText("Calendar only", { exact: true }).waitFor();
+  await click("Connect Gmail");
+  await page.getByText(/Google sign-in cancelled/).waitFor();
+  await click("Connect Gmail");
+  await page.getByText("Connected as user@example.org").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.googleRequests), [
+    { gmail: true, events: true, cloudMail: false },
+    { gmail: true, events: false, cloudMail: false },
+    { gmail: true, events: false, cloudMail: false },
+  ]);
+});
+
+test("manual credentials require opting into advanced setup on pilot builds", async t => {
+  const { page, click } = await desktop(t, { pilot: true, configError: true });
+  await page.getByText("Could not check Google setup.").waitFor();
+  assert.equal(await page.getByLabel(/OAuth client|App password fallback/).count(), 0);
+  await click("Retry Google setup");
+  await click("Advanced Google setup");
+  await page.getByText(/Advanced Gmail setup/).click();
+  await page.getByLabel("App password fallback").fill("test-only");
+  assert.ok(await page.getByLabel("OAuth client ID", { exact: true }).last().isVisible());
+  await click("Back to Connect Google");
+  await page.getByRole("button", { name: "Continue with Google" }).waitFor();
+  assert.equal(await page.getByLabel(/OAuth client|App password fallback/).count(), 0);
+  await click("Advanced Google setup");
+  await page.getByText(/Advanced Gmail setup/).click();
+  assert.equal(await page.getByLabel("App password fallback").inputValue(), "");
+});
+
+test("builds without a shared client retain advanced Gmail and Calendar setup", async t => {
+  const { page } = await desktop(t, { pilot: false, absent: true });
+  await page.getByText(/Advanced Gmail setup/).click();
+  assert.ok(await page.getByLabel("App password fallback").isVisible());
+  assert.equal(await page.getByLabel("OAuth client ID", { exact: true }).count(), 2);
+  assert.equal(await page.getByRole("heading", { name: "Connect Google" }).count(), 0);
+});
+
+test("saved Gmail awaiting sync stays separate from the Google client secret", async t => {
+  const { page, click } = await desktop(t, { pilot: true, gmail: { hasSavedCredentials: true }, calendarError: true });
+  await page.getByText(/Gmail · Sign-in saved/).waitFor();
+  await click("Retry Calendar status");
+  await page.getByRole("button", { name: "Connect Calendar", exact: true }).waitFor();
+  assert.ok(await page.getByRole("button", { name: "Retry saved sign-in" }).isVisible());
+  assert.equal(await page.getByRole("button", { name: "Connect Gmail", exact: true }).count(), 0);
 });
 
 test("failed Google secret save clears the field and keeps sign-in disabled", async t => {

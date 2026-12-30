@@ -1,9 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-type Props = { hasMail: boolean; hasCalendar: boolean; refresh: () => void };
+export type ConnectionStatus = "checking" | "unavailable" | "disconnected" | "connected";
+export type GmailStatus = ConnectionStatus | "waiting" | "saved";
+type Props = {
+  gmailStatus: GmailStatus;
+  calendarStatus: ConnectionStatus;
+  refresh: (gmail: boolean, calendar: boolean) => void;
+  onAdvanced: () => void;
+};
 
-export function GoogleSetup({ hasMail, hasCalendar, refresh }: Props) {
+export function GoogleSetup({ gmailStatus, calendarStatus, refresh, onAdvanced }: Props) {
   const [mail, setMail] = useState(true);
   const [calendar, setCalendar] = useState(true);
   const [cloud, setCloud] = useState(false);
@@ -12,8 +19,23 @@ export function GoogleSetup({ hasMail, hasCalendar, refresh }: Props) {
   const [saved, setSaved] = useState<boolean | null>(null);
   const [editing, setEditing] = useState(false);
   const [secret, setSecret] = useState("");
-  const gmail = mail && !hasMail;
-  const events = calendar && !hasCalendar;
+  const checking = gmailStatus === "checking" || calendarStatus === "checking";
+  const canAddMail = gmailStatus === "disconnected";
+  const canAddCalendar = calendarStatus === "disconnected";
+  const showChoices = canAddMail && canAddCalendar;
+  // When only one service remains, a previous checkbox choice must not block it.
+  const gmail = canAddMail && (!showChoices || mail);
+  const events = canAddCalendar && (!showChoices || calendar);
+  const previous = useRef({ gmailStatus, calendarStatus });
+
+  useEffect(() => {
+    // Don't leave an authorization report on screen after a disconnect.
+    if ((canAddMail && ["connected", "saved"].includes(previous.current.gmailStatus)) ||
+        (canAddCalendar && previous.current.calendarStatus === "connected")) {
+      setReport("");
+    }
+    previous.current = { gmailStatus, calendarStatus };
+  }, [gmailStatus, calendarStatus]);
 
   async function checkSecret() {
     setReport("");
@@ -52,7 +74,7 @@ export function GoogleSetup({ hasMail, hasCalendar, refresh }: Props) {
     } finally {
       setCloud(false);
       setBusy(false);
-      refresh();
+      refresh(gmail, events);
     }
   }
 
@@ -92,24 +114,48 @@ export function GoogleSetup({ hasMail, hasCalendar, refresh }: Props) {
           </div>
         </>
       )}
-      <p>Choose what to use with your Google account. Sign-in stays in your browser.</p>
-      <label><input type="checkbox" disabled={busy || hasMail} checked={gmail || hasMail}
-        onChange={e => setMail(e.target.checked)} />
-        Gmail · {hasMail ? "Already set up" : "Read inbox messages for rules and verification codes"}
-      </label>
-      <label><input type="checkbox" disabled={busy || hasCalendar} checked={events || hasCalendar}
-        onChange={e => setCalendar(e.target.checked)} />
-        Calendar · {hasCalendar ? "Already set up" : "See upcoming events and add events to your primary calendar"}
-      </label>
-      {gmail && <label><input type="checkbox" disabled={busy} checked={cloud}
-        onChange={e => setCloud(e.target.checked)} />
-        Allow AI filtering and chat to share mail content with configured providers (optional)
-      </label>}
-      {events && <p className="muted">Asking the assistant about events can share event details with your chat provider.</p>}
-      {(!hasMail || !hasCalendar) && <button disabled={busy || !saved || editing || (!gmail && !events)}
-        onClick={() => void connect()}>Continue with Google</button>}
-      <p role="status">{report}</p>
-      <p className="muted">Disconnect below to switch accounts or change mail sharing. Disconnecting keeps cached data on this PC.</p>
+      {checking ? <p>Checking Google connections…</p> : <>
+        {gmailStatus === "connected" && <p><strong>Gmail</strong> · Connected</p>}
+        {gmailStatus === "waiting" && <p>Gmail · Waiting for Google sign-in</p>}
+        {gmailStatus === "saved" && <p>Gmail · Sign-in saved. Check sync status in <a href="#gmail">Gmail</a>.</p>}
+        {gmailStatus === "unavailable" && <p>Gmail · Checking status again…</p>}
+        {calendarStatus === "connected" && <p><strong>Calendar</strong> · Connected</p>}
+        {calendarStatus === "unavailable" && <div className="row">
+          <p>Could not check Calendar.</p>
+          <button type="button" className="link" disabled={busy}
+            onClick={() => refresh(false, true)}>Retry Calendar status</button>
+        </div>}
+        {showChoices ? <>
+          <p>Select one or both services. Sign-in opens in your browser.</p>
+          <label className="check"><input type="checkbox" disabled={busy} checked={mail}
+            onChange={e => { setMail(e.target.checked); setCloud(false); }} />
+            Gmail · Read inbox messages for rules and verification codes
+          </label>
+          <label className="check"><input type="checkbox" disabled={busy} checked={calendar}
+            onChange={e => setCalendar(e.target.checked)} />
+            Calendar · See upcoming events and add events to your primary calendar
+          </label>
+        </> : gmail ? (
+          <p>Allow read-only access to Gmail for rules and verification codes. Mail stays local by default.</p>
+        ) : events ? (
+          <p>Allow Calendar access to see upcoming events and add events to your primary calendar.</p>
+        ) : null}
+        {gmail && <label className="check"><input type="checkbox" disabled={busy} checked={cloud}
+          onChange={e => setCloud(e.target.checked)} />
+          Allow AI filtering and chat to share mail content with configured providers (optional)
+        </label>}
+        {events && <p className="muted">Asking the assistant about events can share event details with your chat provider.</p>}
+        {(canAddMail || canAddCalendar) && <button disabled={busy || !saved || editing || (!gmail && !events)}
+          onClick={() => void connect()}>
+          {showChoices ? "Continue with Google" : gmail ? "Connect Gmail" : "Connect Calendar"}
+        </button>}
+      </>}
+      {report && <p role="status">{report}</p>}
+      {(gmailStatus === "connected" || calendarStatus === "connected") &&
+        <p className="muted">To switch accounts, disconnect the service below. Cached data stays on this PC.</p>}
+      <div className="row">
+        <button type="button" className="link" disabled={busy} onClick={onAdvanced}>Advanced Google setup</button>
+      </div>
     </section>
   );
 }

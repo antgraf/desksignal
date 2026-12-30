@@ -68,7 +68,9 @@ If a previous session is still signed in, `ready` can appear without a new sign-
 
 If **Connect Google** is available, paste the matching Desktop app client secret and choose **Save secret** once on this PC. Select Gmail, Calendar or both. Mail stays local by default. Enable sharing only if you want AI filtering and assistant mail tools to use mail content. Choose **Continue with Google**, finish sign-in in your browser and check each service in **Live controls**. Skip advanced setup for services you connected.
 
-Otherwise, use the advanced setup sections below.
+If Calendar is already connected, choose **Connect Gmail** in that same panel. If Gmail is connected, choose **Connect Calendar**. Approve the new permission in the browser. DeskSignal reuses the saved client and keeps the first service connected.
+
+For custom credentials, choose **Advanced Google setup**. Builds without **Connect Google** show the advanced setup sections below directly.
 
 ## Gmail with your own OAuth client
 
