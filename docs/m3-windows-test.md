@@ -17,7 +17,7 @@ For the [Google pilot](google-pilot.md#add-the-other-service), use **Connect Goo
 1. In Google Cloud, create a project. Enable the Gmail API if the console asks.
 2. Configure the OAuth consent screen as External / Testing. Add your Gmail address as a test user. Add the scope `https://mail.google.com/`.
 3. Create an OAuth client of type **Desktop app**. Copy the client ID and client secret.
-4. Start `DeskSignal.exe` and open it from the tray. On the **Today** preview, choose **Live controls**.
+4. Start `DeskSignal.exe` and open it from the tray. Choose **Connections** in the workspace.
 5. Enter the Gmail address, client ID, and client secret. Choose **Connect with Google**.
 6. Approve access in the browser. The local page directs you back to DeskSignal to verify sign-in.
 7. **Pass:** DeskSignal shows **Connected as** that address. Tokens are in the Windows Credential Manager under `DeskSignal`, not in `%LOCALAPPDATA%\DeskSignal\desksignal.db`.
@@ -31,16 +31,16 @@ Testing-mode refresh tokens can expire after seven days. Connect again if Gmail 
 
 ## Rules and OTP
 
-1. Choose **Refresh mail**. Recent inbox rows show sender, subject, and a short snippet. The full body is not stored.
+1. Choose **Mail → Refresh mail**. Recent inbox rows show sender, subject, and a short snippet. The full body is not stored.
 2. Send yourself a message whose subject or text contains a verification code, for example `Your verification code is 482193`.
-3. **Pass:** the row shows the code and **Copy code** puts it on the clipboard. A notification says a Gmail code is ready. It does not include the message body.
-4. On a marketing row, choose **Silence sender**.
-5. **Pass:** that sender's rule appears under **Mail rules**, and later mail from them is marked `silence` and does not notify.
+3. **Pass:** the row masks the digits and **Copy code** puts it on the clipboard. A notification says a Gmail code is ready. It does not include the message body.
+4. Open a marketing message, choose **Silence sender**, verify the address and choose **Apply rule**.
+5. **Pass:** that sender's rule appears under **Rules & filtering → Mail rules**, and later mail from them is marked `silence` and does not notify.
 6. **Always notify** and **Treat as code** are the other one-click rules. **Remove** deletes a rule.
 
 ## Disconnect
 
-1. Choose **Disconnect Gmail**.
+1. Choose **Connections → Disconnect Gmail**.
 2. **Pass:** the inbox and rules disappear, password fields are empty, and Gmail credentials are gone from Credential Manager. Calendar credentials are unaffected.
 3. Sign in to a second test account. Verify that no mail or rules from the first account appear. Disconnect hides cached data and retains it locally for that account. SQLite stores senders, subjects, snippets and extracted codes. Use synthetic messages for this test.
 

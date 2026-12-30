@@ -1,12 +1,4 @@
-export type Item = {
-  id: string;
-  sender: string;
-  source: "Email" | "Text" | "Event";
-  preview: string;
-  time: string;
-  unread: boolean;
-  category?: string;
-};
+import { type Folder, type Item } from "./workspaceModel";
 
 export type PreviewProps = {
   title: string;
@@ -58,8 +50,6 @@ export const agenda: Item[] = [
   ["review", "Design review", "14:30 – 15:30", "Studio"],
 ].map(([id, sender, time, preview]) => ({ id, sender, time, preview, source: "Event", unread: false }));
 
-export type Folder = { id: string; label: string; items: Item[]; children?: Folder[]; expanded?: boolean };
-
 function grouped(id: string, label: string, items: Item[], expanded = false): Folder {
   return { id, label, items, expanded, children: [true, false].map(unread => ({
     id: id + (unread ? "-unread" : "-read"), label: unread ? "Unread" : "Read",
@@ -82,8 +72,4 @@ export function folders(items: Item[]): Folder[] {
     { id: "schedule", label: "Schedule", items: agenda },
     { id: "assistant", label: "Assistant", items: [] },
   ];
-}
-
-export function flatten(nodes: Folder[]): Folder[] {
-  return nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
 }

@@ -43,7 +43,7 @@ bash scripts/package-win.sh --with-messages
 - `DeskSignal.exe` starts
 - the host alone has no Messages controls or account warning
 - extracting the second archive adds `plugins/google.messages/plugin.json` and `desksignal-messages.exe` in that subdirectory
-- after restarting with the plugin, the first-run account-risk warning appears in **Today → Live controls** on a fresh profile
+- after restarting with the plugin, the first-run account-risk warning appears in **Connections** on a fresh profile
 - `LICENSE` is MIT
 - `THIRD_PARTY_NOTICES.md` and `licenses/` are present
 - no `.env`, token, client secret, or `%LOCALAPPDATA%\DeskSignal` data is in the zip

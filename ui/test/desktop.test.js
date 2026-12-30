@@ -30,6 +30,15 @@ async function desktop(t, options = {}) {
     window.creates = [];
     window.retries = [];
     window.googleRequests = [];
+    window.actions = [];
+    window.copies = [];
+    Object.defineProperty(navigator, "clipboard", { value: { async writeText(value) {
+      if (options.copyFailed) {
+        options.copyFailed = false;
+        throw new Error("Clipboard unavailable");
+      }
+      window.copies.push(value);
+    } } });
     let gmail = options.gmail ?? {};
     let calendar = !!options.calendar;
     window.helperState = "ready";
@@ -43,6 +52,14 @@ async function desktop(t, options = {}) {
       transformCallback() { return 1; },
       async invoke(command, args) {
         switch (command) {
+          case "open_assistant":
+          case "mail_refresh":
+          case "mail_one_click_rule":
+          case "mail_delete_rule":
+          case "sms_one_click_rule":
+          case "sms_delete_rule":
+            window.actions.push([command, args]);
+            return;
           case "export_settings": window.exports.push(args.includeSecrets); return;
           case "import_settings": return options.importReport ?? null;
           case "reset_settings": return { settings: { notificationsEnabled: true, theme: "system" }, warnings: [] };
@@ -57,7 +74,7 @@ async function desktop(t, options = {}) {
               features: window.helperState === "ready" ? ["threads.read", ...(options.readOnly ? [] : ["threads.reply","inbox.receive"]), "connection.ui"] : ["connection.ui"],
               issue: options.warning, chat: false, filtering: false
             }] };
-          case "plugin_data": return { events: [], rules: [] };
+          case "plugin_data": return { events: options.incoming ?? [], rules: options.smsRules ?? [] };
           case "google_configured":
             if (options.configError) {
               options.configError = false;
@@ -88,7 +105,7 @@ async function desktop(t, options = {}) {
             if (options.failAcknowledgment) throw new Error("Could not save acknowledgment");
             window.riskAcknowledged = true;
             return;
-          case "mail_snapshot": return { messages: [], rules: [], ...gmail };
+          case "mail_snapshot": return { messages: [], rules: [], ...(window.mailbox ?? gmail) };
           case "mail_disconnect": gmail = {}; return;
           case "sms_list_rules": return [];
           case "filter_status":
@@ -111,8 +128,10 @@ async function desktop(t, options = {}) {
             return { connected: calendar, hasClient: true };
           case "disconnect_google_calendar": calendar = false; return;
           case "connect_google_calendar": throw new Error("No fresh refresh token");
-          case "list_calendar_events": return [];
-          case "list_calendar_reminders": return [];
+          case "list_calendar_events":
+            if (options.delayEvents) await new Promise(resolve => { window.releaseEvents = resolve; });
+            return options.events ?? [];
+          case "list_calendar_reminders": return options.reminders ?? [];
           case "create_calendar_event":
             window.creates.push(args);
             if (options.calendar === "uncertain") {
@@ -127,6 +146,7 @@ async function desktop(t, options = {}) {
           case "list_conversations":
             return ["Alpha", "Beta"].map((name, i) => ({
               conversationId: String(i + 1), name, accountPath: window.accountPath,
+              snippet: "Conversation preview", unread: false, muted: false, time: "12:00",
             }));
           case "list_messages":
             if (args.handle !== window.accountPath) throw new Error("Account changed");
@@ -147,8 +167,16 @@ async function desktop(t, options = {}) {
   }, { schema, ...options });
   await page.goto("https://desktop.invalid/" + (options.assistant ? "?view=assistant" : ""));
   const click = name => page.getByRole("button", { name, exact: true }).click();
-  if (!options.assistant && !options.workspace) await click("Live controls");
-  const reply = page.getByLabel("Reply", { exact: true });
+  if (!options.assistant && !options.workspace) await click(options.view ?? "Connections");
+  if (options.preview) {
+    await click("Preview workspace");
+    await page.getByRole("dialog").waitFor();
+  }
+  page.on("dialog", dialog => {
+    if (dialog.message().startsWith("Opening a conversation")) return dialog.accept();
+    return dialog.dismiss();
+  });
+  const reply = page.getByLabel(/^Reply to /);
   return { page, click, reply, sends: () => page.evaluate(() => window.sends) };
 }
 
@@ -160,7 +188,7 @@ test("both desktop windows defer startup until the host registers AppState", () 
 });
 
 test("Jev status recovers after a startup failure without exposing Tauri errors", async t => {
-  const { page } = await desktop(t, { filterError: true });
+  const { page } = await desktop(t, { view: "Rules & filtering", filterError: true });
   const retry = page.getByText(/Could not check Jev status/);
   await retry.waitFor();
   assert.equal(await page.getByText(/state not managed/).count(), 0);
@@ -171,6 +199,7 @@ test("Jev status recovers after a startup failure without exposing Tauri errors"
 test("Jev uses a separate TypeSafe key and shows the direct destination for texts", async t => {
   const { page, click } = await desktop(t);
   await page.getByLabel(/Filter new texts with TypeSafe Jev .*jev-latest .*api\.typesafe\.ai\/v1\/systemone/).waitFor();
+  await click("Rules & filtering");
   await click("Get a key from TypeSafe");
   assert.ok(await page.evaluate(() => window.consoleOpened));
   const input = page.getByLabel("TypeSafe API key", { exact: true });
@@ -189,7 +218,7 @@ test("Jev uses a separate TypeSafe key and shows the direct destination for text
 });
 
 test("Jev status refreshes keep a key save failure visible", async t => {
-  const { page, click } = await desktop(t, { filterSaveError: true, filterError: true });
+  const { page, click } = await desktop(t, { view: "Rules & filtering", filterSaveError: true, filterError: true });
   await page.getByText(/Could not check Jev status/).waitFor();
   const input = page.getByLabel("TypeSafe API key", { exact: true });
   await input.fill("test-key");
@@ -362,20 +391,19 @@ test("disconnecting Calendar preserves recovery from a failed secret check", asy
 
 async function alpha(t, options) {
   const app = await desktop(t, options);
-  await app.click("List conversations");
-  await app.click("Alpha");
+  await app.click("Texts");
+  await app.page.locator('[data-item-id="thread-1"]').click();
   await app.reply.fill("Alpha draft");
   return app;
 }
 
 test("a rejected switch removes the previous conversation and disables sending", async t => {
   const { page, click, reply, sends } = await alpha(t, { rejectBeta: true });
-  await click("Beta");
+  await click("Next item");
   await page.getByText("Error: Beta timeout").waitFor();
   assert.equal(await page.getByText("Alpha only").count(), 0);
-  assert.equal(await reply.inputValue(), "");
-  assert.ok(await reply.isDisabled());
-  assert.ok(await page.getByRole("button", { name: "Send reply" }).isDisabled());
+  assert.equal(await reply.count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Send reply" }).count(), 0);
   assert.deepEqual(await sends(), []);
 });
 
@@ -383,11 +411,11 @@ test("an unconfirmed draft and warning never follow a successful switch", async 
   const { page, click, reply, sends } = await alpha(t);
   await click("Send reply");
   await page.getByText(/Not confirmed/).waitFor();
-  await click("Beta");
+  await click("Next item");
   await page.getByText("Beta only").waitFor();
   assert.equal(await reply.inputValue(), "");
   assert.equal(await page.getByText(/Not confirmed/).count(), 0);
-  await page.getByRole("heading", { name: "Conversation with Beta" }).waitFor();
+  await page.getByRole("heading", { name: "Beta" }).waitFor();
   await reply.fill("Beta reply");
   await click("Send reply");
   await page.getByText("Send status: sent.").waitFor();
@@ -399,21 +427,23 @@ test("an unconfirmed draft and warning never follow a successful switch", async 
 
 test("sign-out clears a draft even when the next session reuses a conversation ID", async t => {
   const { page, click, reply } = await alpha(t);
+  await click("Connections");
   await click("Sign out");
   await page.getByText("Signed out", { exact: true }).waitFor();
   await page.evaluate(() => { window.helperState = "ready"; });
   await click("Refresh status");
-  await click("List conversations");
-  await click("Alpha");
+  await click("Texts");
+  await page.locator('[data-item-id="thread-1"]').click();
   await page.getByText("Alpha only").waitFor();
   assert.equal(await reply.inputValue(), "");
 });
 
 test("a delayed read cannot restore a conversation after session loss", async t => {
   const { page, click, reply } = await alpha(t, { delayBeta: true });
-  await click("Beta");
+  await click("Next item");
   await page.waitForFunction(() => !!window.releaseBeta);
-  assert.ok(await reply.isDisabled());
+  assert.equal(await reply.count(), 0);
+  await click("Connections");
   await page.evaluate(() => { window.helperState = "signed_out"; });
   await page.getByText("Signed out", { exact: true }).waitFor();
   await page.evaluate(() => window.releaseBeta());
@@ -425,9 +455,11 @@ test("a delayed read cannot restore a conversation after session loss", async t 
 test("a refreshed list from another account invalidates the draft even for the same ID", async t => {
   const { page, click, reply } = await alpha(t);
   await page.evaluate(() => { window.accountPath = "/web/u/1"; });
-  await click("List conversations");
-  await page.getByText("Choose a conversation to read it.").waitFor();
-  assert.ok(await reply.isDisabled());
+  await click("Connections");
+  await click("Refresh status");
+  await click("Texts");
+  await page.locator('[data-item-id="thread-1"]').click();
+  await page.getByText("Alpha only").waitFor();
   assert.equal(await reply.inputValue(), "");
 });
 
@@ -436,7 +468,7 @@ test("session loss during send preserves only the uncertainty warning", async t 
   await click("Send reply");
   await page.waitForFunction(() => !!window.releaseSend);
   await page.evaluate(() => { window.helperState = "stopped"; });
-  await page.getByText("Stopped", { exact: true }).waitFor();
+  await page.getByText("Texts · Stopped").waitFor();
   await page.evaluate(() => window.releaseSend());
   await page.getByText(/Not confirmed/).waitFor();
   assert.equal(await reply.count(), 0);
@@ -450,13 +482,16 @@ test("first run shows the Google Messages account-risk warning until it is ackno
   await page.getByText(/Terms of Service and can put the Google account at risk/).waitFor();
   await page.getByText(/sends a text only when you choose/).waitFor();
   const notifications = page.getByLabel("Notifications", { exact: true });
+  await click("Settings");
   await notifications.uncheck();
+  await click("Connections");
   await click("I understand the account risk");
   await page.getByRole("heading", { name: "Google Messages account risk" }).waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => window.riskAcknowledged), true);
+  await page.getByText(/Sends stay under your control/).waitFor();
+  await click("Settings");
   assert.equal(await notifications.isChecked(), false);
   assert.deepEqual(await page.evaluate(() => window.patches), []);
-  await page.getByText(/Sends stay under your control/).waitFor();
 });
 
 test("the account-risk warning remains if the acknowledgment cannot be saved", async t => {
@@ -474,6 +509,8 @@ test("incoming storage failures are visible in the desktop", async t => {
 
 async function eventForm(t, calendar) {
   const { page, click } = await desktop(t, { calendar });
+  await click("Schedule");
+  await click("New event");
   await page.getByLabel("Title", { exact: true }).fill("Review");
   await page.getByLabel("Start", { exact: true }).fill("2030-01-03T10:00");
   await page.getByLabel("End", { exact: true }).fill("2030-01-03T11:00");
@@ -520,7 +557,7 @@ test("failed calendar reconnection asks for verification without assuming which 
 });
 
 test("export requires an explicit key choice and cancellation does nothing", async t => {
-  const { page, click } = await desktop(t);
+  const { page, click } = await desktop(t, { view: "Settings" });
   for (const choice of ["Cancel", "Export without secrets", "Export with secrets"]) {
     await click("Export settings");
     await page.getByRole("dialog").getByText(/plain text/).waitFor();
@@ -532,7 +569,7 @@ test("export requires an explicit key choice and cancellation does nothing", asy
 test("import updates the draft and shows only reported warnings, reset requires confirmation", async t => {
   for (const warnings of [[], ["Missing chatModel. Used the default."]]) {
     const { page, click } = await desktop(t, {
-      importReport: { settings: { notificationsEnabled: false }, warnings },
+      view: "Settings", importReport: { settings: { notificationsEnabled: false }, warnings },
     });
     await click("Import settings");
     await click("Choose file to import");
@@ -554,7 +591,7 @@ test("schema fields render in order and only edited preferences are submitted on
   custom.groups.push({ id: "future", label: "Future", settings: [
     { id: "sample", type: "text", label: "Sample field", default: "example" },
   ] });
-  const { page, click } = await desktop(t, { schema: custom });
+  const { page, click } = await desktop(t, { view: "Settings", schema: custom });
   const sample = page.getByLabel("Sample field");
   assert.equal(await sample.inputValue(), "example");
   await sample.fill("updated");
@@ -581,7 +618,7 @@ test("assistant schema preserves the Ollama suggestion and submits a patch", asy
 });
 
 test("theme follows the OS until overridden and supports discard, save and reset", async t => {
-  const { page, click } = await desktop(t);
+  const { page, click } = await desktop(t, { view: "Settings" });
   const theme = value => page.locator('html[data-theme="' + value + '"]').waitFor();
   await page.emulateMedia({ colorScheme: "dark" });
   await theme("dark");
@@ -600,7 +637,7 @@ test("theme follows the OS until overridden and supports discard, save and reset
 });
 
 test("preview preserves reading order, counts and per-recipient drafts without sending", async t => {
-  const { page, click, sends } = await desktop(t, { workspace: true });
+  const { page, click, sends } = await desktop(t, { view: "Settings", preview: true });
   await page.setViewportSize({ width: 1280, height: 860 });
   const preview = page.getByRole("dialog");
   await preview.getByRole("heading", { name: "Today", exact: true }).waitFor();
@@ -646,8 +683,18 @@ test("preview preserves reading order, counts and per-recipient drafts without s
   assert.deepEqual(await sends(), []);
 });
 
+test("preview drops text samples as soon as the plugin loses its connection", async t => {
+  const { page } = await desktop(t, { view: "Settings", preview: true });
+  const preview = page.getByRole("dialog");
+  await preview.locator('[data-item-id="maya"]').waitFor();
+  await page.evaluate(() => { window.helperState = "stopped"; });
+  await preview.locator('[data-item-id="maya"]').waitFor({ state: "detached" });
+  assert.equal(await preview.getByText("Texts", { exact: true }).count(), 0);
+  await preview.getByRole("heading", { name: "Today" }).waitFor();
+});
+
 test("base installation has no text navigation, search results or live controls", async t => {
-  const {page,click} = await desktop(t, { absent: true, workspace: true, riskAcknowledged: false });
+  const {page,click} = await desktop(t, { absent: true, view: "Settings", preview: true, riskAcknowledged: false });
   const preview = page.getByRole("dialog");
   await preview.waitFor();
   assert.equal(await preview.getByText("Texts", {exact:true}).count(), 0);
@@ -656,15 +703,153 @@ test("base installation has no text navigation, search results or live controls"
   await page.keyboard.type("Maya");
   assert.equal(await preview.getByText("Maya Chen").count(), 0);
   await page.keyboard.press("Escape");
-  await click("Live controls");
+  await click("Connections");
   assert.equal(await page.getByText(/Google Messages account risk|Messages helper|SMS rules|List conversations|Open Google Messages|Helper path/).count(), 0);
 });
 
 test("a read-only provider never exposes a composer or incoming rules", async t => {
   const {page,click,reply} = await desktop(t, {readOnly:true});
-  await click("List conversations");
-  await click("Alpha");
+  await click("Texts");
+  await page.locator('[data-item-id="thread-1"]').click();
   await page.getByText("Alpha only").waitFor();
   assert.equal(await reply.count(), 0);
   assert.equal(await page.getByText("SMS rules").count(), 0);
+});
+
+function live() {
+  const receivedAt = new Date().toISOString();
+  return {
+    workspace: true,
+    gmail: {
+      connected: true, email: "test@example.org",
+      messages: [
+        { uid: 7, sender: "Lab <info@example.org>", subject: "Sign in", snippet: "Verification code 325-987",
+          otp: "325987", action: "otp", receivedAt },
+        { uid: 8, sender: "Office", subject: "Lunch", snippet: "Bring snacks", action: "notify", receivedAt },
+        { uid: 9, sender: "Offers", subject: "Deals", snippet: "Last chance", action: "silence", receivedAt },
+        { uid: 10, sender: "Reports", subject: "Quarterly", snippet: "Read report", action: "notify", receivedAt: "2024-01-08T09:45:00Z" },
+      ],
+      rules: [{ id: 1, action: "silence", field: "from", pattern: "sales@example.org" }],
+    },
+    incoming: [{ id: 7, conversationId: "2", sender: "Beta", body: "Your code is 835219", otp: "835219",
+      action: "otp", filterSource: "otp", receivedAt }],
+    calendar: "connected",
+    events: [
+      { id: "e1", title: "Studio booking", description: "Conference room B",
+        start: "2030-01-03T09:30:00Z", end: "2030-01-03T10:00:00Z" },
+      { id: "e2", title: "Site visit", description: "Tour",
+        start: "2030-01-03T10:30:00Z", end: "2030-01-03T11:00:00Z" },
+    ],
+    reminders: [{ id: 1, title: "Studio reminder", fireAt: "2030-01-03T09:20:00Z" }],
+  };
+}
+
+test("live Today, masked clipboard actions, search and scoped mail rules use the loaded inbox", async t => {
+  const { page, click } = await desktop(t, { ...live(), copyFailed: true });
+  const main = page.getByRole("main");
+  const row = id => main.locator('[data-item-id="' + id + '"]');
+  await row("incoming-7").waitFor();
+  await row("mail-7").waitFor();
+  assert.equal(await main.locator("[data-item-id]").count(), 3);
+  assert.doesNotMatch(await page.locator("body").innerText(), /Harbor Bank|Preview|325-987|835219|All unread|Voicemail/);
+  const copy = main.locator("li").filter({ hasText: "Lab" }).getByRole("button", { name: "Copy code" });
+  await copy.click();
+  await main.getByText(/Copy failed/).waitFor();
+  await copy.click();
+  await main.getByText("Code copied.").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.copies), ["325987"]);
+  await click("Mail");
+  await click("Refresh mail");
+  assert.equal(await main.locator("[data-item-id]").count(), 4);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("verification");
+  assert.doesNotMatch(await main.innerText(), /325-987|325987/);
+  await row("mail-7").click();
+  await main.getByText(/Email snippet · test@example.org/).waitFor();
+  await click("Silence sender");
+  assert.equal(await page.evaluate(() => window.actions.length), 1);
+  await click("Apply rule");
+  await page.keyboard.press("Alt+ArrowLeft");
+  assert.equal(await page.getByRole("searchbox").inputValue(), "verification");
+  assert.ok(await row("mail-7").evaluate(el => el === document.activeElement));
+  await click("Rules & filtering");
+  await click("Remove");
+  assert.deepEqual(await page.evaluate(() => window.actions.map(([name, args]) => [name, args ?? null])), [
+    ["mail_refresh", {}],
+    ["mail_one_click_rule", { account: "test@example.org", sender: "Lab <info@example.org>", action: "silence" }],
+    ["mail_delete_rule", { account: "test@example.org", id: 1 }],
+  ]);
+});
+
+test("incoming texts use their own OTP, sender rule and matching listed conversation", async t => {
+  const { page, click, sends, reply } = await desktop(t, live());
+  await page.locator('[data-item-id="incoming-7"]').click();
+  await click("Copy code");
+  await click("Always notify");
+  await click("Apply rule");
+  assert.deepEqual(await page.evaluate(() => [window.copies, window.actions]), [
+    ["835219"], [["sms_one_click_rule", { handle: "/web/u/0", sender: "Beta", action: "notify" }]],
+  ]);
+  await click("Find conversation");
+  await click("Open conversation with Beta");
+  await reply.fill("Confirm the studio");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await sends(), []);
+  await click("Send reply");
+  await page.getByText("Send status: sent.").waitFor();
+  assert.deepEqual(await sends(), [
+    { handle: "/web/u/0", conversationId: "2", selection: "b", text: "Confirm the studio\n" },
+  ]);
+});
+
+test("live agenda, event details, reminders and both assistant shortcuts use host data", async t => {
+  const { page, click } = await desktop(t, live());
+  await click("View event");
+  await page.getByRole("main").getByText("Conference room B").waitFor();
+  await click("Next item");
+  await page.getByRole("main").getByText("Tour").waitFor();
+  await click("Open schedule →");
+  await page.locator('[data-item-id="event-e2"]').waitFor();
+  await click("Reminders");
+  await page.getByText("Studio reminder").waitFor();
+  await click("Ask assistant");
+  await click("Assistant");
+  assert.deepEqual(await page.evaluate(() => window.actions.map(([name]) => name)), ["open_assistant", "open_assistant"]);
+  assert.deepEqual(await page.evaluate(() => window.creates), []);
+});
+
+test("disconnect invalidates a pending agenda and changing mailbox clears the reader and query", async t => {
+  const { page, click } = await desktop(t, { ...live(), delayEvents: true });
+  await page.waitForFunction(() => !!window.releaseEvents);
+  await click("Connections");
+  await click("Disconnect");
+  await page.getByText("Google Calendar is disconnected.").waitFor();
+  await page.evaluate(() => window.releaseEvents());
+  await page.getByRole("searchbox").fill("Office");
+  await page.locator('[data-item-id="mail-8"]').click();
+  await page.evaluate(() => { window.mailbox = { email: "second@example.org", connected: true }; });
+  await page.getByRole("heading", { name: "Office" }).waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("searchbox").inputValue(), "");
+  assert.doesNotMatch(await page.locator("body").innerText(), /Studio booking|Office|Bring snacks/);
+});
+
+test("live drafts require a fresh read of the same recipient, and uncertain sends cannot be retried", async t => {
+  const { page, click, reply, sends } = await alpha(t);
+  await click("Next item");
+  assert.equal(await reply.inputValue(), "");
+  await click("Previous item");
+  assert.equal(await reply.inputValue(), "Alpha draft");
+  for (const width of [1280, 760, 480]) {
+    await page.setViewportSize({ width, height: 560 });
+    assert.ok(await page.getByRole("main").evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.ok(await page.getByRole("button", { name: "Send reply" }).evaluate(el => el.getBoundingClientRect().bottom < innerHeight - 28));
+  }
+  await click("Send reply");
+  await page.getByText(/Not confirmed/).waitFor();
+  assert.ok(await reply.isDisabled());
+  assert.ok(await page.getByRole("button", { name: "Send reply" }).isDisabled());
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.locator('[data-item-id="thread-1"]').click();
+  assert.equal(await reply.inputValue(), "");
+  assert.equal((await sends()).length, 1);
 });

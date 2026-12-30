@@ -6,7 +6,7 @@ Download the Windows host and, if wanted, the separate `DeskSignal-google.messag
 
 1. Quit DeskSignal from the tray. Extract the host zip. Remove any previous loose `desksignal-messages.exe`. Saved paths and environment overrides are ignored.
 2. Extract the plugin zip into the folder containing `DeskSignal.exe`. Verify `plugins/google.messages/plugin.json` and `plugins/google.messages/desksignal-messages.exe` exist below that folder.
-3. Restart. In **Live controls → Connections** choose **Open Google Messages**. Pair as directed, then list and open a conversation. The initial workspace is a synthetic preview. If a package is invalid, replace the whole plugin folder while the app is closed. Do the same to roll back.
+3. Restart. In **Connections** choose **Open Google Messages**. Pair as directed, then select **Texts** and open a conversation. If a package is invalid, replace the whole plugin folder while the app is closed. Do the same to roll back.
 4. To disconnect, sign out while ready and unpair on the phone. To remove the plugin, quit and remove its folder. Removing files alone keeps the browser profile and phone pairing.
 
 History, rules and AI sharing are specific to a single ready session. Restarting, reconnecting or switching accounts hides older local rows, including legacy data. **Delete local plugin data** removes retained messages and rules for all providers, including legacy rows and queued text classifications. It also clears the shared classifier cache because older hashes carry no source label. Mail, Calendar, accounts and browser profiles remain. Open threads may mark messages read. Always check the thread before trying again after an uncertain send.

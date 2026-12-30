@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { GmailStatus } from "./GoogleSetup";
 
-type MailMessage = {
+export type MailMessage = {
   uid: number;
   sender: string;
   subject: string;
@@ -30,7 +30,7 @@ type MailSnapshot = {
   rules: MailRule[];
 };
 
-export function MailView({ manualSetup, revision: googleRevision, onStatus }: {
+export function useMail({ manualSetup, revision: googleRevision, onStatus }: {
   manualSetup: boolean; revision: number; onStatus: (status: GmailStatus) => void;
 }) {
   const [mail, setMail] = useState<MailSnapshot | null>(null);
@@ -39,7 +39,6 @@ export function MailView({ manualSetup, revision: googleRevision, onStatus }: {
   const [clientSecret, setClientSecret] = useState("");
   const [appPassword, setAppPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [operation, setOperation] = useState({ busy: false });
   const { busy } = operation;
   const [snapshotFailed, setSnapshotFailed] = useState(false);
@@ -86,7 +85,6 @@ export function MailView({ manualSetup, revision: googleRevision, onStatus }: {
     ++revision.current;
     setOperation({ busy: true });
     setError(null);
-    setCopied(false);
     try {
       await action();
     } catch (err) {
@@ -146,21 +144,9 @@ export function MailView({ manualSetup, revision: googleRevision, onStatus }: {
     });
   }
 
-  async function copyOtp(code: string) {
-    const current = revision.current;
-    try {
-      await navigator.clipboard.writeText(code);
-      if (current !== revision.current) return;
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      if (current === revision.current) setError("Couldn't copy the code. Select and copy it manually.");
-    }
-  }
-
   const canConnect = mail && !mail.connected && !mail.waitingForGoogle && !mail.hasSavedCredentials;
   // In shared mode the only sign-in prompt belongs to Connect Google.
-  if (!manualSetup && canConnect && !error && !mail.detail && !mail.email) return null;
+  const hideSetup = !manualSetup && canConnect && !error && !mail.detail && !mail.email;
 
   let status = "Not connected";
   if (snapshotFailed) status = "Can't read Gmail status. Retrying…";
@@ -170,157 +156,101 @@ export function MailView({ manualSetup, revision: googleRevision, onStatus }: {
   else if (busy) status = "Connecting to Gmail…";
   else if (mail.hasSavedCredentials) status = "Gmail sign-in saved. Waiting for a successful sync.";
 
-  return (
-    <>
-      <section className="card" id="gmail">
-        <h2>Gmail</h2>
-        <p role="status">{status}</p>
-        {error ? <p role="alert" className="error">{error}</p> : null}
-        {mail?.detail ? <p className="muted">{mail.detail}</p> : null}
-        {manualSetup && canConnect ? (
-          <details>
-            <summary>Advanced Gmail setup · IMAP</summary>
-            <label>
-              Gmail address
-              <input type="text" disabled={busy} value={email} onChange={(event) => setEmail(event.target.value)} />
-            </label>
-            <label>
-              OAuth client ID
-              <input type="text" disabled={busy} value={clientId} onChange={(event) => setClientId(event.target.value)} />
-            </label>
-            <label>
-              OAuth client secret
-              <input
-                type="password"
-                autoComplete="off"
-                disabled={busy}
-                value={clientSecret}
-                onChange={(event) => setClientSecret(event.target.value)}
-              />
-            </label>
-            <div className="row">
-              <button
-                type="button"
-                disabled={busy || !email.trim() || !clientId.trim() || !clientSecret.trim()}
-                onClick={() => void connectOauth()}
-              >
-                Connect with Google
-              </button>
-            </div>
-            <label>
-              App password fallback
-              <input
-                type="password"
-                autoComplete="off"
-                disabled={busy}
-                value={appPassword}
-                onChange={(event) => setAppPassword(event.target.value)}
-              />
-            </label>
-            <div className="row">
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy || !email.trim() || !appPassword.trim()}
-                onClick={() => void connectPassword()}
-              >
-                Connect with app password
-              </button>
-            </div>
-          </details>
-        ) : null}
-        {mail && (mail.connected || mail.waitingForGoogle || mail.email || mail.hasSavedCredentials) ? (
+  const connection = hideSetup ? null : (
+    <section className="card" id="gmail">
+      <h2>Gmail</h2>
+      <p role="status">{status}</p>
+      {error ? <p role="alert" className="error">{error}</p> : null}
+      {mail?.detail ? <p className="muted">{mail.detail}</p> : null}
+      {manualSetup && canConnect ? (
+        <details>
+          <summary>Advanced Gmail setup · IMAP</summary>
+          <label>
+            Gmail address
+            <input type="text" disabled={busy} value={email} onChange={(event) => setEmail(event.target.value)} />
+          </label>
+          <label>
+            OAuth client ID
+            <input type="text" disabled={busy} value={clientId} onChange={(event) => setClientId(event.target.value)} />
+          </label>
+          <label>
+            OAuth client secret
+            <input
+              type="password"
+              autoComplete="off"
+              disabled={busy}
+              value={clientSecret}
+              onChange={(event) => setClientSecret(event.target.value)}
+            />
+          </label>
           <div className="row">
-            {!mail.waitingForGoogle && (mail.connected || mail.hasSavedCredentials) ? (
-              <button type="button" disabled={busy} onClick={() => void refresh()}>
-                {mail.connected ? "Refresh mail" : "Retry saved sign-in"}
-              </button>
-            ) : null}
-            <span className="muted">Disconnecting clears the current assistant chat and pending actions.</span>
-            <button type="button" className="secondary" disabled={busy} onClick={() => void disconnect()}>
-              {mail.waitingForGoogle ? "Cancel sign-in" : "Disconnect Gmail"}
+            <button
+              type="button"
+              disabled={busy || !email.trim() || !clientId.trim() || !clientSecret.trim()}
+              onClick={() => void connectOauth()}
+            >
+              Connect with Google
             </button>
           </div>
-        ) : null}
-      </section>
-
-      {mail?.connected && mail.email && !mail.waitingForGoogle ? (
-        <>
-          <section className="card">
-            <h2>Inbox</h2>
-            {mail?.messages.length ? (
-              <ul className="list">
-                {mail.messages.map((message) => (
-                  <li key={message.uid} className="incoming">
-                    <strong>{message.sender}</strong>
-                    <div>{message.subject}</div>
-                    <span className="muted">{message.snippet}</span>
-                    <div className="muted">{message.action}</div>
-                    {message.otp ? (
-                      <div className="row">
-                        <span className="otp">{message.otp}</span>
-                        <button type="button" disabled={busy} onClick={() => void copyOtp(message.otp!)}>
-                          Copy code
-                        </button>
-                      </div>
-                    ) : null}
-                    <div className="row">
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() => void addRule(message.sender, "silence")}
-                      >
-                        Silence sender
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() => void addRule(message.sender, "notify")}
-                      >
-                        Always notify
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() => void addRule(message.sender, "otp")}
-                      >
-                        Treat as code
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">No Gmail messages stored yet.</p>
-            )}
-            {copied ? <p role="status" className="muted">Code copied.</p> : null}
-          </section>
-
-          <section className="card">
-            <h2>Mail rules</h2>
-            {mail?.rules.length ? (
-              <ul className="list">
-                {mail.rules.map((rule) => (
-                  <li key={rule.id} className="row">
-                    <span>
-                      {rule.action} {rule.field} {rule.pattern}
-                    </span>
-                    <button type="button" className="secondary" disabled={busy} onClick={() => void removeRule(rule.id)}>
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">One-click Silence, Always notify, or Treat as code adds a rule here.</p>
-            )}
-          </section>
-
-        </>
+          <label>
+            App password fallback
+            <input
+              type="password"
+              autoComplete="off"
+              disabled={busy}
+              value={appPassword}
+              onChange={(event) => setAppPassword(event.target.value)}
+            />
+          </label>
+          <div className="row">
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy || !email.trim() || !appPassword.trim()}
+              onClick={() => void connectPassword()}
+            >
+              Connect with app password
+            </button>
+          </div>
+        </details>
       ) : null}
-    </>
+      {mail && (mail.connected || mail.waitingForGoogle || mail.email || mail.hasSavedCredentials) ? (
+        <div className="row">
+          {!mail.waitingForGoogle && (mail.connected || mail.hasSavedCredentials) ? (
+            <button type="button" disabled={busy} onClick={() => void refresh()}>
+              {mail.connected ? "Refresh mail" : "Retry saved sign-in"}
+            </button>
+          ) : null}
+          <span className="muted">Disconnecting clears the current assistant chat and pending actions.</span>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void disconnect()}>
+            {mail.waitingForGoogle ? "Cancel sign-in" : "Disconnect Gmail"}
+          </button>
+        </div>
+      ) : null}
+    </section>
+
   );
+  const inbox = mail?.connected && mail.email && !mail.waitingForGoogle ? mail : null;
+  const rules = inbox && (
+    <section className="card">
+      <h2>Mail rules</h2>
+      {inbox.rules.length ? (
+        <ul className="list">
+          {inbox.rules.map((rule) => (
+            <li key={rule.id} className="row">
+              <span>
+                {rule.action} {rule.field} {rule.pattern}
+              </span>
+              <button type="button" className="secondary" disabled={busy} onClick={() => void removeRule(rule.id)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">One-click Silence, Always notify, or Treat as code adds a rule here.</p>
+      )}
+    </section>
+  );
+  return { connection, rules, inbox, busy, refresh, addRule, error, status };
 }

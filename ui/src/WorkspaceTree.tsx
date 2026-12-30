@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
-import { type Folder, type Item } from "./previewModel";
+import { type Folder, type Item } from "./workspaceModel";
 import "./preview-tree.css";
 
 const icons: Record<string, string> = {
@@ -7,6 +7,9 @@ const icons: Record<string, string> = {
   unread: "M1 4h16v10H1z M1 4l8 5 8-5",
   mail: "M1 4h16v10H1z M1 4l8 5 8-5",
   texts: "M1 2h16v11H7l-4 4v-4H1z",
+  connections: "M7 4h7a3 3 0 0 1 0 6h-2M11 14H4a3 3 0 1 1 0-6h2M6 9h6",
+  rules: "M2 3h14l-5 6v6l-4 1V9z",
+  settings: "M2 5h3m4 0h7M2 13h7m4 0h3M9 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M13 13a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   voicemail: "M1 6a4 4 0 1 0 8 0 4 4 0 1 0-8 0m8 0a4 4 0 1 0 8 0 4 4 0 1 0-8 0M5 10h8",
   schedule: "M2 3h14v13H2zM2 7h14M5 1v4m8-4v4M5 10h1m2 0h1m2 0h1m-7 3h1m2 0h1",
   assistant: "M1 4h13v9H7l-4 3v-3H1z M4 2h13v8h-1",
@@ -53,7 +56,7 @@ function moveFocus(event: KeyboardEvent<HTMLUListElement>) {
   event.preventDefault();
 }
 
-export function PreviewTree({ nodes, selected, navigate, open }: TreeProps) {
+export function WorkspaceTree({ nodes, selected, navigate, open }: TreeProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   function branch(folder: Folder) {
@@ -61,7 +64,8 @@ export function PreviewTree({ nodes, selected, navigate, open }: TreeProps) {
     const hasChildren = !["today", "unread"].includes(id) && Boolean(children?.length || items.length);
     const isOpen = hasChildren && (expanded[id] ?? folder.expanded ?? false);
     const count = items.filter(item => item.unread).length;
-    const section = id === "texts" ? "Sources" : id === "assistant" ? "Personal" : undefined;
+    const section = id === "texts" || (id === "mail" && !nodes.some(n => n.id === "texts"))
+      ? "Sources" : id === "assistant" ? "Personal" : undefined;
     return (
       <li key={id}>
         {section && <h2>{section}</h2>}

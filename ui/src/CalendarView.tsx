@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ConnectionStatus } from "./GoogleSetup";
 
@@ -9,7 +9,7 @@ type CalendarStatus = {
   detail: string | null;
 };
 
-type CalendarEvent = {
+export type CalendarEvent = {
   id: string;
   calendarId: string;
   title: string;
@@ -62,7 +62,7 @@ function localInputToRfc3339(value: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00${sign}${hh}:${mm}`;
 }
 
-export function CalendarView({ manualSetup, revision, onStatus }: {
+export function useCalendar({ manualSetup, revision, onStatus }: {
   manualSetup: boolean; revision: number; onStatus: (status: ConnectionStatus) => void;
 }) {
   const [status, setStatus] = useState<CalendarStatus | null>(null);
@@ -87,13 +87,34 @@ export function CalendarView({ manualSetup, revision, onStatus }: {
     }
   }, [manualSetup]);
 
-  async function readStatus() {
+  // A slow agenda must never repopulate the workspace after an account change.
+  const generation = useRef(0);
+  const [loading, setLoading] = useState(false);
+  const [agendaError, setAgendaError] = useState(false);
+
+  function clearAccount() {
+    ++generation.current;
+    setStatus(null);
+    setEvents([]);
+    setPending(null);
+    setTitle("");
+    setDescription("");
+    setStart("");
+    setEnd("");
+    setLoading(false);
+    setAgendaError(false);
+    onStatus("checking");
+  }
+
+  async function readStatus(current: number) {
     try {
       const next = await invoke<CalendarStatus>("calendar_status");
+      if (current !== generation.current) return;
       setStatus(next);
       onStatus(next.connected ? "connected" : "disconnected");
       return next;
     } catch (err) {
+      if (current !== generation.current) return;
       setStatus(null);
       setEvents([]);
       onStatus("unavailable");
@@ -102,29 +123,49 @@ export function CalendarView({ manualSetup, revision, onStatus }: {
   }
 
   async function loadStatus() {
-    const next = await readStatus();
-    if (next.connected) {
-      const listed = await invoke<CalendarEvent[]>("list_calendar_events");
-      setEvents(listed);
-    } else {
-      setEvents([]);
+    const current = ++generation.current;
+    setLoading(true);
+    setAgendaError(false);
+    try {
+      const next = await readStatus(current);
+      if (!next) return;
+      if (next.connected) {
+        try {
+          const listed = await invoke<CalendarEvent[]>("list_calendar_events");
+          if (current === generation.current) setEvents(listed);
+        } catch (err) {
+          if (current !== generation.current) return;
+          setAgendaError(true);
+          setEvents([]);
+          setError(String(err));
+        }
+      } else {
+        setEvents([]);
+      }
+      if (current !== generation.current) return;
+      const stored = await invoke<CalendarReminder[]>("list_calendar_reminders");
+      if (current === generation.current) setReminders(stored);
+    } catch (err) {
+      if (current === generation.current) setError(String(err));
+    } finally {
+      if (current === generation.current) setLoading(false);
     }
-    const stored = await invoke<CalendarReminder[]>("list_calendar_reminders");
-    setReminders(stored);
   }
 
   useEffect(() => {
+    clearAccount();
     setError(null);
     setNote(null);
-    void loadStatus().catch((err) => setError(String(err)));
+    void loadStatus();
+    return () => { ++generation.current; };
   }, [revision]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setNote(null);
+    setError(null);
     try {
       await action();
-      setError(null);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -142,14 +183,15 @@ export function CalendarView({ manualSetup, revision, onStatus }: {
     setStatus(null);
     setNote(null);
     setEvents([]);
-    const current = await readStatus();
-    if (current.connected) {
+    const current = await readStatus(++generation.current);
+    if (current?.connected) {
       setNote("Calendar is connected. Verify the active Google account before creating events.");
     }
   }
 
   async function saveClient() {
     await run(async () => {
+      clearAccount();
       try {
         await invoke("save_calendar_client", { clientId, clientSecret });
       } catch (err) {
@@ -164,9 +206,10 @@ export function CalendarView({ manualSetup, revision, onStatus }: {
 
   async function connect() {
     await run(async () => {
+      clearAccount();
       setNote("Finish Google sign-in in the browser, then return here.");
       try {
-        setStatus(await invoke<CalendarStatus>("connect_google_calendar"));
+        await invoke("connect_google_calendar");
       } catch (err) {
         await refreshAfterFailure();
         throw err;
@@ -179,7 +222,13 @@ export function CalendarView({ manualSetup, revision, onStatus }: {
 
   async function disconnect() {
     await run(async () => {
-      await invoke("disconnect_google_calendar");
+      clearAccount();
+      try {
+        await invoke("disconnect_google_calendar");
+      } catch (err) {
+        await refreshAfterFailure();
+        throw err;
+      }
       setNote("Google Calendar is disconnected.");
       await loadStatus();
     });
@@ -220,189 +269,176 @@ export function CalendarView({ manualSetup, revision, onStatus }: {
   }
 
   const showCalendar = manualSetup || status?.connected;
-  return (
-    <>
-      {showCalendar && <section className="card" id="calendar">
-        <h2>Google Calendar</h2>
-        <p className="muted">
-          Create an event on your primary calendar and keep a local reminder. Other calendar providers can use
-          the same calendar interface later.
-        </p>
-        <p>
-          {status?.connected ? "Connected" : "Not connected"}
-          {manualSetup && (status?.hasClient ? " · OAuth client saved" : " · OAuth client needed")}
-        </p>
-        {status?.detail ? <p className="muted">{status.detail}</p> : null}
-        {manualSetup && <details open>
-          <summary>Advanced Calendar setup</summary>
-        <div className="setup">
-          <p>Set up Google Calendar access:</p>
-          <ol>
-            <li>
-              Open{" "}
-              <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[0].url)}>
-                {SETUP_LINKS[0].label}
-              </button>
-              .
-            </li>
-            <li>
-              Open{" "}
-              <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[1].url)}>
-                {SETUP_LINKS[1].label}
-              </button>{" "}
-              for that project.
-            </li>
-            <li>
-              Open{" "}
-              <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[2].url)}>
-                {SETUP_LINKS[2].label}
-              </button>
-              . Choose External, add your Google account as a test user, and save.
-            </li>
-            <li>
-              Open{" "}
-              <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[3].url)}>
-                {SETUP_LINKS[3].label}
-              </button>
-              . Create credentials, choose <strong>Desktop app</strong>, then copy the client ID and client secret.
-            </li>
-            <li>Paste them below, save the Google client, then connect.</li>
-          </ol>
-          <p className="muted">
-            DeskSignal stores the client and tokens in the OS secret store. More detail:{" "}
-            <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[4].url)}>
-              {SETUP_LINKS[4].label}
+  const connection = showCalendar && (
+    <section className="card" id="calendar">
+      <h2>Google Calendar</h2>
+      <p className="muted">Use Schedule to create an event on your primary calendar and keep a local reminder.</p>
+      <p>
+        {status?.connected ? "Connected" : "Not connected"}
+        {manualSetup && (status?.hasClient ? " · OAuth client saved" : " · OAuth client needed")}
+      </p>
+      {status?.detail ? <p className="muted">{status.detail}</p> : null}
+      {manualSetup && <details open>
+        <summary>Advanced Calendar setup</summary>
+      <div className="setup">
+        <p>Set up Google Calendar access:</p>
+        <ol>
+          <li>
+            Open{" "}
+            <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[0].url)}>
+              {SETUP_LINKS[0].label}
             </button>
             .
-          </p>
-        </div>
-        <label>
-          OAuth client ID
-          <input
-            type="text"
-            value={clientId}
-            placeholder={status?.hasClient ? "Saved. Paste again to replace." : "….apps.googleusercontent.com"}
-            onChange={(event) => setClientId(event.target.value)}
-          />
-        </label>
-        <label>
-          OAuth client secret
-          <input
-            type="password"
-            value={clientSecret}
-            placeholder="Leave empty to keep the secret for the same client ID."
-            onChange={(event) => setClientSecret(event.target.value)}
-          />
-        </label>
-        <div className="row">
-          <button type="button" disabled={busy || !clientId.trim()} onClick={() => void saveClient()}>
-            Save Google client
+          </li>
+          <li>
+            Open{" "}
+            <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[1].url)}>
+              {SETUP_LINKS[1].label}
+            </button>{" "}
+            for that project.
+          </li>
+          <li>
+            Open{" "}
+            <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[2].url)}>
+              {SETUP_LINKS[2].label}
+            </button>
+            . Choose External, add your Google account as a test user, and save.
+          </li>
+          <li>
+            Open{" "}
+            <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[3].url)}>
+              {SETUP_LINKS[3].label}
+            </button>
+            . Create credentials, choose <strong>Desktop app</strong>, then copy the client ID and client secret.
+          </li>
+          <li>Paste them below, save the Google client, then connect.</li>
+        </ol>
+        <p className="muted">
+          DeskSignal stores the client and tokens in the OS secret store. More detail:{" "}
+          <button type="button" className="link" disabled={busy} onClick={() => void openSetupLink(SETUP_LINKS[4].url)}>
+            {SETUP_LINKS[4].label}
           </button>
-          <button type="button" disabled={busy || !status?.hasClient} onClick={() => void connect()}>
-            Connect Google Calendar
-          </button>
-        </div>
-        </details>}
-        <div className="row">
-          <button type="button" className="secondary" disabled={busy || !status?.connected} onClick={() => void disconnect()}>
-            Disconnect
-          </button>
-        </div>
-      </section>}
-
-      {(showCalendar || pending) && <section className="card">
-        <h2>Create event</h2>
-        <label>
-          Title
-          <input type="text" value={title} disabled={!status?.connected || busy} onChange={(event) => setTitle(event.target.value)} />
-        </label>
-        <label>
-          Description
-          <input
-            type="text"
-            value={description}
-            disabled={!status?.connected || busy}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-        </label>
-        <label>
-          Start
-          <input
-            type="datetime-local"
-            value={start}
-            disabled={!status?.connected || busy}
-            onChange={(event) => setStart(event.target.value)}
-          />
-        </label>
-        <label>
-          End
-          <input
-            type="datetime-local"
-            value={end}
-            disabled={!status?.connected || busy}
-            onChange={(event) => setEnd(event.target.value)}
-          />
-        </label>
-        <label>
-          Local reminder, minutes before
-          <input
-            type="text"
-            value={minutesBefore}
-            disabled={!status?.connected || busy}
-            onChange={(event) => setMinutesBefore(event.target.value)}
-          />
-        </label>
-        <div className="row">
-          <button
-            type="button"
-            disabled={busy || !!pending || !status?.connected || !title.trim() || !start || !end}
-            onClick={() => void createEvent()}
-          >
-            Create event and reminder
-          </button>
-        </div>
-        {pending && (
-          <>
-            <p role="alert">Google created “{pending.event.title}”, but the local reminder could not be saved.
-              Retry before closing the app. This will only save the reminder.</p>
-            <button type="button" disabled={busy} onClick={() => void retryReminder()}>Retry local reminder</button>
-            <button type="button" disabled={busy} onClick={() => setPending(null)}>Continue without reminder</button>
-          </>
-        )}
-        {note ? <p className="muted">{note}</p> : null}
-        {error ? <p className="error">{error}</p> : null}
-      </section>}
-      {!showCalendar && !pending && error && <p className="error" role="alert">{error}</p>}
-
-      {showCalendar && <section className="card">
-        <h2>Upcoming</h2>
-        {events.length === 0 ? <p className="muted">No upcoming events loaded.</p> : null}
-        <ul className="list">
-          {events.map((event) => (
-            <li key={event.id}>
-              <strong>{event.title}</strong>
-              <div className="muted">
-                {event.start} → {event.end}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>}
-
-      {(showCalendar || reminders.length > 0) && <section className="card">
-        <h2>Local reminders</h2>
-        {reminders.length === 0 ? <p className="muted">No local reminders yet.</p> : null}
-        <ul className="list">
-          {reminders.map((reminder) => (
-            <li key={reminder.id}>
-              <strong>{reminder.title}</strong>
-              <div className="muted">
-                {reminder.firedAt ? `Notified at ${reminder.firedAt}` : `Fires at ${reminder.fireAt}`}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>}
-    </>
+          .
+        </p>
+      </div>
+      <label>
+        OAuth client ID
+        <input
+          type="text"
+          value={clientId}
+          placeholder={status?.hasClient ? "Saved. Paste again to replace." : "….apps.googleusercontent.com"}
+          onChange={(event) => setClientId(event.target.value)}
+        />
+      </label>
+      <label>
+        OAuth client secret
+        <input
+          type="password"
+          value={clientSecret}
+          placeholder="Leave empty to keep the secret for the same client ID."
+          onChange={(event) => setClientSecret(event.target.value)}
+        />
+      </label>
+      <div className="row">
+        <button type="button" disabled={busy || !clientId.trim()} onClick={() => void saveClient()}>
+          Save Google client
+        </button>
+        <button type="button" disabled={busy || !status?.hasClient} onClick={() => void connect()}>
+          Connect Google Calendar
+        </button>
+      </div>
+      </details>}
+      <div className="row">
+        <button type="button" className="secondary" disabled={busy || !status?.connected} onClick={() => void disconnect()}>
+          Disconnect
+        </button>
+      </div>
+    </section>
   );
+  const form = (
+    <section className="card">
+      <h2>Event details</h2>
+      <p className="muted">Primary Google calendar · Local time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p>
+      <label>
+        Title
+        <input type="text" value={title} disabled={!status?.connected || busy} onChange={(event) => setTitle(event.target.value)} />
+      </label>
+      <label>
+        Description
+        <input
+          type="text"
+          value={description}
+          disabled={!status?.connected || busy}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </label>
+      <label>
+        Start
+        <input
+          type="datetime-local"
+          value={start}
+          disabled={!status?.connected || busy}
+          onChange={(event) => setStart(event.target.value)}
+        />
+      </label>
+      <label>
+        End
+        <input
+          type="datetime-local"
+          value={end}
+          disabled={!status?.connected || busy}
+          onChange={(event) => setEnd(event.target.value)}
+        />
+      </label>
+      <label>
+        Local reminder, minutes before
+        <input
+          type="text"
+          value={minutesBefore}
+          disabled={!status?.connected || busy}
+          onChange={(event) => setMinutesBefore(event.target.value)}
+        />
+      </label>
+      <div className="row">
+        <button
+          type="button"
+          disabled={busy || !!pending || !status?.connected || !title.trim() || !start || !end}
+          onClick={() => void createEvent()}
+        >
+          Create event and reminder
+        </button>
+      </div>
+      {pending && (
+        <>
+          <p role="alert">Google created “{pending.event.title}”, but the local reminder could not be saved.
+            Retry before closing the app. This will only save the reminder.</p>
+          <button type="button" disabled={busy} onClick={() => void retryReminder()}>Retry local reminder</button>
+          <button type="button" disabled={busy} onClick={() => setPending(null)}>Continue without reminder</button>
+        </>
+      )}
+    </section>
+  );
+  const remindersList = (
+    <section className="card">
+      <h2>Local reminders</h2>
+      <p className="muted">Saved on this PC across calendar connections.</p>
+      {reminders.length === 0 ? <p className="muted">No local reminders yet.</p> : null}
+      <ul className="list">
+        {reminders.map((reminder) => (
+          <li key={reminder.id}>
+            <strong>{reminder.title}</strong>
+            <div className="muted">
+              {reminder.firedAt ? `Notified at ${reminder.firedAt}` : `Fires at ${reminder.fireAt}`}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+  const feedback = <>
+    {note && <p role="status">{note}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+  </>;
+  return { connection, feedback, remindersList, form, events, loading, busy, agendaError, pending,
+    refresh: () => run(loadStatus) };
 }

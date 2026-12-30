@@ -5,12 +5,12 @@
 ## Connect on this PC
 
 1. Run `.\run.bat` or open a pilot build of DeskSignal. Local builds include the pilot's public Desktop OAuth client ID by default. The [public release zip](github-release.md) uses advanced setup.
-2. In **Live controls → Connect Google**, paste the matching **Google client secret** and choose **Save secret**. Use only the `client_secret` value for that Desktop app. Keep the full JSON file, your Google password and web server credentials out of this field.
+2. In **Connections → Connect Google**, paste the matching **Google client secret** and choose **Save secret**. Use only the `client_secret` value for that Desktop app. Keep the full JSON file, your Google password and web server credentials out of this field.
 3. Select Gmail, Calendar or both. Choose **Continue with Google** and confirm the account and permissions in the browser. Check the authorization report and the connection status for each service. Allow time for the initial inbox load.
 
 ### Add the other service
 
-Return to **Live controls → Connect Google**. If Calendar is connected, choose **Connect Gmail** and approve read-only inbox access in the browser. Mail stays local unless you opt into AI filtering and chat. If Gmail is connected, choose **Connect Calendar**. Both actions use the saved Desktop client and leave the existing connection in place. If Google grants only one permission, the same panel offers the remaining service again.
+Return to **Connections → Connect Google**. If Calendar is connected, choose **Connect Gmail** and approve read-only inbox access in the browser. Mail stays local unless you opt into AI filtering and chat. If Gmail is connected, choose **Connect Calendar**. Both actions use the saved Desktop client and leave the existing connection in place. If Google grants only one permission, the same panel offers the remaining service again.
 
 If Gmail already has a saved sign-in but has not synced, use **Retry saved sign-in** in Gmail. For a separate custom OAuth client or IMAP app password, choose **Advanced Google setup**. **Back to Connect Google** returns to the shared flow.
 

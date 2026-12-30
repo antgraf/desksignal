@@ -8,7 +8,7 @@ DeskSignal is a Windows tray app. It reads Gmail, Google Calendar, and optionall
 
 DeskSignal drives the official Google Messages web client from another program. Google offers no API for that. Using web automation can conflict with Google's Terms of Service and can put the Google account at risk, including a lock or restriction. Use a personal account you are willing to sign in with. DeskSignal sends a text only when you choose **Send reply** or confirm a draft. It does not send messages on its own.
 
-With the optional plugin installed, the first time you open **Live controls**, read the warning before pairing Google Messages.
+With the optional plugin installed, the first time you open **Connections**, read the warning before pairing Google Messages.
 
 ## What you need
 
@@ -32,10 +32,10 @@ Do not put passwords, client secrets, API keys, tokens, or message text in GitHu
    - `THIRD_PARTY_NOTICES.md`
    - `licenses\`
 4. The programs are unsigned. Verify that the zip came from the project’s GitHub release before opening it.
-5. Start `DeskSignal.exe`. Left-click the tray icon or choose **Open DeskSignal**. On the **Today** preview, choose **Live controls**.
+5. Start `DeskSignal.exe`. Left-click the tray icon or choose **Open DeskSignal**. Choose **Connections** in the workspace.
 6. If you installed the optional plugin, read the Google Messages account-risk warning and choose **I understand the account risk**.
 
-Closing the window hides it. **Quit** on the tray menu exits DeskSignal and stops the Messages helper.
+See the [live workspace guide](ux/live-workspace.md) for controls, limits and recovery. Closing the window hides it. **Quit** on the tray menu exits DeskSignal and stops the Messages helper.
 
 Settings, the local database, and saved keys stay on this PC:
 
@@ -48,9 +48,9 @@ Treat the Messages profile like a signed-in browser. Do not copy it, or any key,
 
 ## Optional Google Messages plugin
 
-Quit DeskSignal. Verify the source and checksum of `DeskSignal-google.messages-0.1.0-win-x64.zip` and extract it into the same folder as `DeskSignal.exe`. Only install trusted packages. They run as your Windows user. Keep this directory private and launch without administrator privileges. Start DeskSignal and open **Live controls → Connections**. Read the warning before pairing.
+Quit DeskSignal. Verify the source and checksum of `DeskSignal-google.messages-0.1.0-win-x64.zip` and extract it into the same folder as `DeskSignal.exe`. Only install trusted packages. They run as your Windows user. Keep this directory private and launch without administrator privileges. Start DeskSignal and open **Connections**. Read the warning before pairing.
 
-History and rules are hidden after a disconnect or restart. AI filtering and chat sharing each require opt-in for the current connection. To remove the plugin, sign out, quit DeskSignal and remove `plugins/google.messages`. Use **Delete local plugin data** to erase local history and rules across providers and clear the classifier cache.
+History and rules are hidden after a disconnect or restart. AI filtering and chat sharing each require opt-in for the current connection. To remove the plugin, sign out, quit DeskSignal and remove `plugins/google.messages`. Use **Settings → Delete local plugin data** to erase local history and rules across providers and clear the classifier cache.
 
 ### Pair your phone
 
@@ -66,7 +66,7 @@ If a previous session is still signed in, `ready` can appear without a new sign-
 
 ## Google sign-in
 
-If **Connect Google** is available, paste the matching Desktop app client secret and choose **Save secret** once on this PC. Select Gmail, Calendar or both. Mail stays local by default. Enable sharing only if you want AI filtering and assistant mail tools to use mail content. Choose **Continue with Google**, finish sign-in in your browser and check each service in **Live controls**. Skip advanced setup for services you connected.
+If **Connect Google** is available, paste the matching Desktop app client secret and choose **Save secret** once on this PC. Select Gmail, Calendar or both. Mail stays local by default. Enable sharing only if you want AI filtering and assistant mail tools to use mail content. Choose **Continue with Google**, finish sign-in in your browser and check each service in **Connections**. Skip advanced setup for services you connected.
 
 If Calendar is already connected, choose **Connect Gmail** in that same panel. If Gmail is connected, choose **Connect Calendar**. Approve the new permission in the browser. DeskSignal reuses the saved client and keeps the first service connected.
 
@@ -105,7 +105,7 @@ You can reuse the same Desktop client for Calendar if that project also has the 
 
 Jev is optional. Without a key, local rules still work. DeskSignal queues unmatched mail eligible for AI filtering. After you save a key, the next successful mail sync retries queued mail for the connected inbox. DeskSignal discards pending classification requests for disconnected or replaced inboxes.
 
-1. In **Live controls → Jev filtering**, choose **Get a key from TypeSafe** to open the [TypeSafe console](https://console.typesafe.ai/keys). Create an API key.
+1. In **Rules & filtering → Jev filtering**, choose **Get a key from TypeSafe** to open the [TypeSafe console](https://console.typesafe.ai/keys). Create an API key.
 2. In **Jev filtering**, paste the key and choose **Save TypeSafe key**.
 3. In **Settings → Jev filtering**, select **Cloud Jev** and choose **Save settings** if you changed it.
 4. **Pass:** the section says the key is saved. Credential Manager holds `typesafe.api_key` under `DeskSignal`. The key is not in `desksignal.db`.
@@ -120,7 +120,7 @@ If you used an earlier build, create a TypeSafe key. DeskSignal leaves old Verce
 
 The assistant is optional.
 
-1. Choose **Open assistant**, or use the tray menu.
+1. Choose **Assistant**, or use the tray menu.
 2. Leave **OpenAI-compatible cloud** selected.
 3. Enter the provider base URL and a model id from that provider. A cheap model is enough. DeskSignal does not require a particular vendor. `https://api.openai.com/v1` is only an example.
 4. Choose **Save chat settings**.
@@ -133,7 +133,7 @@ The assistant can list mail, texts, and events. Creating a calendar event or sen
 
 ## After install
 
-- If Connections is missing, check that `plugins/google.messages/plugin.json` and `plugins/google.messages/desksignal-messages.exe` are under the app directory. Loose helpers and saved helper paths are ignored.
+- If Google Messages is missing from Connections, check that `plugins/google.messages/plugin.json` and `plugins/google.messages/desksignal-messages.exe` are under the app directory. Loose helpers and saved helper paths are ignored.
 - If the state is `in_use_elsewhere`, close Messages in other browsers and refresh.
 - If a send says **Not confirmed**, check the conversation before sending again. DeskSignal will not resend by itself.
 - License texts for DeskSignal and the bundled libraries are in `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `licenses\`.

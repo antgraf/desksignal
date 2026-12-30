@@ -1,12 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
-import { Preview } from "./Preview";
+import { Workspace } from "./Workspace";
+import { useThreads, type StoredEvent } from "./Threads";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GoogleSetup, type ConnectionStatus, type GmailStatus } from "./GoogleSetup";
-import { CalendarView } from "./CalendarView";
+import { useCalendar } from "./CalendarView";
 import { FilterView } from "./FilterView";
-import { MailView } from "./MailView";
-
+import { useMail } from "./MailView";
 import { Preferences, usePreferences, type Schema, type Settings } from "./Preferences";
 import { useThemePreview } from "./theme";
 
@@ -14,51 +14,6 @@ type Plugin = {
   id: string; name: string; release: string; state: string; phase: string;
   features: string[]; controlHandle?: string; connectionHandle?: string;
   issue?: string; chat: boolean; filtering: boolean;
-};
-
-type StoredEvent = {
-  id: number;
-  conversationId: string;
-  sender: string;
-  body: string;
-  source: string;
-  receivedAt: string;
-  otp: string | null;
-  action: string;
-  filterSource: string;
-};
-
-type Conversation = {
-  conversationId: string;
-  name: string;
-  snippet: string;
-  unread: boolean;
-  muted: boolean;
-  time: string;
-};
-
-type SmsMessage = {
-  messageId: string;
-  outgoing: boolean;
-  text: string;
-  kind: string | null;
-  status: string | null;
-  time: string;
-};
-
-type Thread = {
-  recipient: Conversation;
-  selection: string;
-  messages: SmsMessage[];
-  reply: string;
-  sendNote: string | null;
-};
-
-type SendResult = {
-  status: string;
-  messageId: string | null;
-  kind: string | null;
-  conversationId: string | null;
 };
 
 type Snapshot = {
@@ -116,7 +71,8 @@ export function App() {
       setCalendarRevision(n => n + 1);
     }
   }
-  const [preview, setPreview] = useState(true);
+  const mail = useMail({ manualSetup, revision: mailRevision, onStatus: setGmailStatus });
+  const calendar = useCalendar({ manualSetup, revision: calendarRevision, onStatus: setCalendarStatus });
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const preferences = usePreferences();
   const draft = preferences.values;
@@ -148,43 +104,37 @@ export function App() {
       await load();
     });
   }
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [thread, setThread] = useState<Thread | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  const session = useRef(0);
   const [busy, setBusy] = useState(false);
   const [notifyNote, setNotifyNote] = useState<string | null>(null);
   const [smsRules, setSmsRules] = useState<{ id: number; sender: string; action: string }[]>([]);
-  const [copiedSms, setCopiedSms] = useState(false);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
 
   const [events, setEvents] = useState<StoredEvent[]>([]);
   const [chosen, choose] = useState("");
   const providers = snapshot?.plugins.filter(p => p.phase !== "invalid") ?? [];
   const provider = providers.find(p => p.id === chosen) ?? (providers.length === 1 ? providers[0] : undefined);
-  const handle = provider?.connectionHandle;
+  const risk = provider?.id === "google.messages" && !snapshot?.messagesRiskAcknowledged;
+  const handle = risk ? undefined : provider?.connectionHandle;
+  const threads = useThreads(handle, busy, run);
   const ready = !!handle;
   const has = (name: string) => !!provider?.features.includes(name);
   const active = useRef<string | undefined>(undefined);
   const latest = useRef(-1);
   const serial = useRef(0);
   const selected = useRef("");
-  const inPreview = useRef(preview);
-  inPreview.current = preview;
-  const { recipient, messages = [], reply = "", sendNote } = thread ?? {};
+  const session = useRef(0);
 
   function clearSession() {
     // Ignore reads that complete after the helper loses the session.
     session.current++;
     setEvents([]);
     setSmsRules([]);
-    setCopiedSms(false);
-    setConversations([]);
-    setThread(null);
+    threads.clear();
   }
 
   async function load() {
+    const task = ++serial.current;
     try {
-      const task = ++serial.current;
       const next = await invoke<Snapshot>("get_snapshot");
       if (task !== serial.current || next.pluginsRevision < latest.current) return;
       latest.current = next.pluginsRevision;
@@ -196,15 +146,16 @@ export function App() {
       }
       setSnapshot(next);
       preferences.setBase(current => current ?? next.settings);
-      if (!inPreview.current && p?.connectionHandle && p.features.includes("inbox.receive")) {
+      if (p?.connectionHandle && p.features.includes("inbox.receive") &&
+          (p.id !== "google.messages" || next.messagesRiskAcknowledged)) {
         const data = await invoke<{events: StoredEvent[]; rules: typeof smsRules}>("plugin_data", {handle: p.connectionHandle});
-        if (task === serial.current && active.current === p.connectionHandle) {
-          setEvents(data.events);
-          setSmsRules(data.rules);
-        }
+        if (task !== serial.current || active.current !== p.connectionHandle) return;
+        setEvents(data.events);
+        setSmsRules(data.rules);
       }
+      setSnapshotError(null);
     } catch (err) {
-      setError(String(err));
+      if (task === serial.current) setSnapshotError(String(err));
     }
   }
 
@@ -226,13 +177,13 @@ export function App() {
     void load();
     const timer = window.setInterval(() => void load(), 1500);
     return () => window.clearInterval(timer);
-  }, [preview, chosen, snapshot?.plugins.length]);
+  }, [chosen, snapshot?.plugins.length, snapshot?.messagesRiskAcknowledged]);
 
   async function run(action: () => Promise<void>) {
+    setError(null);
     setBusy(true);
     try {
       await action();
-      setError(null);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -252,51 +203,6 @@ export function App() {
     return run(async () => {
       await invoke("plugin_sharing", {handle, chat, filtering, revision: snapshot?.configRevision});
       await load();
-    });
-  }
-
-  async function loadConversations() {
-    await run(async () => {
-      const current = session.current;
-      const next = await invoke<Conversation[]>("list_conversations", {handle});
-      if (current !== session.current) return;
-      if (recipient && !next.some(item =>
-        item.name === recipient.name && item.conversationId === recipient.conversationId
-      )) setThread(null);
-      setConversations(next);
-    });
-  }
-
-  async function openConversation(recipient: Conversation) {
-    const current = session.current;
-    const { conversationId } = recipient;
-    setThread(null);
-    await run(async () => {
-      const { messages, selection } = await invoke<{ messages: SmsMessage[]; selection: string }>("list_messages", { handle, conversationId });
-      if (current === session.current) {
-        setUnconfirmed(false);
-        setThread({ recipient, selection, messages, reply: "", sendNote: null });
-      }
-    });
-  }
-
-  async function send() {
-    if (!thread || !reply.trim() || !ready || busy) return;
-    const current = session.current;
-    const { conversationId } = thread.recipient;
-    await run(async () => {
-      const result = await invoke<SendResult>("send_reply", { handle, selection: thread.selection, conversationId, text: reply });
-      // Even if the helper stopped mid-send, keep a content-free warning visible.
-      setUnconfirmed(result.status === "unknown");
-      if (current !== session.current) return;
-      if (result.status === "unknown") {
-        setThread({ ...thread, sendNote: null });
-      } else {
-        const sent = { ...thread, reply: "", sendNote: `Send status: ${result.status}.` };
-        setThread(sent);
-        const { messages, selection } = await invoke<{ messages: SmsMessage[]; selection: string }>("list_messages", { handle, conversationId });
-        if (current === session.current) setThread({ ...sent, selection, messages });
-      }
     });
   }
 
@@ -325,33 +231,8 @@ export function App() {
   }
 
   const phase = provider?.state || provider?.phase || "";
-  const texts = providers.some(p => p.features.includes("threads.read") || p.features.includes("inbox.receive"));
-
-  return (
-    <main>
-      <header>
-        <h1>DeskSignal</h1>
-        <button onClick={() => setPreview(true)}>Preview workspace</button>
-        {preview && snapshot && <Preview key={String(texts)} texts={texts} exit={settings => {
-          setPreview(false);
-          if (settings) requestAnimationFrame(() => document.getElementById("settings-heading")?.focus());
-        }} />}
-      </header>
-      {googleError && <section className="card">
-        <p role="alert">Could not check Google setup.</p>
-        <button type="button" onClick={checkGoogle}>Retry Google setup</button>
-      </section>}
-      {pilot && (advanced ? (
-        <section className="card">
-          <h2>Advanced Google setup</h2>
-          <p>Use your own credentials in <a href="#gmail">Gmail</a> or <a href="#calendar">Google Calendar</a> below.</p>
-          <button type="button" onClick={() => setAdvanced(false)}>Back to Connect Google</button>
-        </section>
-      ) : (
-        <GoogleSetup gmailStatus={gmailStatus} calendarStatus={calendarStatus}
-          refresh={refreshGoogle} onAdvanced={() => setAdvanced(true)} />
-      ))}
-
+  const connections = (
+    <>
       {snapshot && providers.some(p => p.id === "google.messages") && !snapshot.messagesRiskAcknowledged ? (
         <section className="card warning" aria-labelledby="messages-risk-title">
           <h2 id="messages-risk-title">Google Messages account risk</h2>
@@ -373,12 +254,13 @@ export function App() {
       ) : null}
 
       {!!snapshot?.plugins.length && <section className="card">
-        <h2>Connections</h2>
+        <h2>Plugins</h2>
         {snapshot.plugins.filter(p => p.phase === "invalid").map((p,i) =>
           <p key={i} role="alert">{p.name} · {p.issue}</p>)}
         {providers.length > 1 && <label>Provider
-          <select value={chosen} onChange={e => {
+          <select disabled={busy} value={chosen} onChange={e => {
             selected.current = e.target.value;
+            ++serial.current;
             clearSession();
             choose(e.target.value);
           }}>
@@ -404,7 +286,7 @@ export function App() {
               <button disabled={busy} onClick={() => void control("retry")}>Retry</button>}
             <button disabled={busy} onClick={() => void load()}>Refresh status</button>
           </div>
-          {has("inbox.receive") && <>
+          {ready && has("inbox.receive") && <>
             <p>History and rules stay on this device and are hidden after reconnecting. Sharing ends when the connection or settings change.</p>
             {snapshot.chatDestination && <label><input type="checkbox" checked={provider.chat} disabled={busy}
               onChange={e => void share(e.target.checked, provider.filtering)} />
@@ -416,184 +298,66 @@ export function App() {
         </>}
       </section>}
 
-      {has("threads.read") && <>
-      <section className="card">
-        <h2>Conversations</h2>
-        <p className="muted">Opening a conversation can mark it as read on the phone.</p>
-        <div className="row">
-          <button type="button" disabled={busy || !ready} onClick={() => void loadConversations()}>
-            List conversations
-          </button>
-        </div>
-        <ul className="list">
-          {conversations.map((conversation) => (
-            <li key={conversation.conversationId}>
-              <button
-                type="button"
-                className={recipient?.conversationId === conversation.conversationId ? "choice selected" : "choice"}
-                disabled={busy || !ready}
-                onClick={() => void openConversation(conversation)}
-              >
-                <strong>{conversation.name}</strong>
-                <span>{conversation.snippet}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {googleError && <section className="card">
+        <p role="alert">Could not check Google setup.</p>
+        <button type="button" onClick={checkGoogle}>Retry Google setup</button>
+      </section>}
+      {pilot && (advanced ? (
+        <section className="card">
+          <h2>Advanced Google setup</h2>
+          <p>Use your own credentials in <a href="#gmail">Gmail</a> or <a href="#calendar">Google Calendar</a> below.</p>
+          <button type="button" onClick={() => setAdvanced(false)}>Back to Connect Google</button>
+        </section>
+      ) : (
+        <GoogleSetup gmailStatus={gmailStatus} calendarStatus={calendarStatus}
+          refresh={refreshGoogle} onAdvanced={() => setAdvanced(true)} />
+      ))}
 
-      <section className="card">
-        <h2>{recipient ? `Conversation with ${recipient.name || recipient.conversationId}` : "Conversation"}</h2>
-        {!thread ? <p className="muted">Choose a conversation to read it.</p> : null}
-        <ul className="list">
-          {messages.map((message) => (
-            <li key={message.messageId} className={message.outgoing ? "outgoing" : "incoming"}>
-              <span className="muted">{message.outgoing ? "You" : "Them"} · {message.time}</span>
-              <div>{message.text}</div>
-            </li>
-          ))}
-        </ul>
-        {has("threads.reply") && <><label>
-          Reply
-          <input
-            type="text"
-            value={reply}
-            disabled={!thread || busy || !ready}
-            onChange={(event) => thread && setThread({ ...thread, reply: event.target.value })}
-          />
-        </label>
-        <div className="row">
-          <button type="button" disabled={!thread || !reply.trim() || busy || !ready} onClick={() => void send()}>
-            Send reply
-          </button>
-        </div>
-        </>}
-        {sendNote && <p className="muted">{sendNote}</p>}
-      </section>
-      </>}
-      {unconfirmed && <p className="error" role="alert">Not confirmed. It may have been sent. Check the conversation before sending again.</p>}
-
-      {has("inbox.receive") && <>
-      <section className="card">
-        <h2>Incoming</h2>
-        {events.length ? (
-          <ul className="list">
-            {events.map((event) => (
-              <li key={event.id} className="incoming">
-                <strong>{event.sender}</strong>
-                <div>{event.body}</div>
-                <span className="muted">
-                  {event.receivedAt} · {event.action}
-                  {event.filterSource ? ` · ${event.filterSource}` : ""}
-                </span>
-                {event.otp ? (
-                  <div className="row">
-                    <span className="otp">{event.otp}</span>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        void navigator.clipboard.writeText(event.otp!).then(() => {
-                          setCopiedSms(true);
-                          window.setTimeout(() => setCopiedSms(false), 1500);
-                        });
-                      }}
-                    >
-                      Copy code
-                    </button>
-                  </div>
-                ) : null}
-                <div className="row">
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await invoke("sms_one_click_rule", { handle, sender: event.sender, action: "silence" });
-                        await load();
-                      })
-                    }
-                  >
-                    Silence sender
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await invoke("sms_one_click_rule", { handle, sender: event.sender, action: "notify" });
-                        await load();
-                      })
-                    }
-                  >
-                    Always notify
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">No incoming messages stored yet.</p>
-        )}
-        {copiedSms ? <p role="status" className="muted">Code copied.</p> : null}
-      </section>
-
-      <section className="card">
-        <h2>SMS rules</h2>
-        {smsRules.length ? (
-          <ul className="list">
-            {smsRules.map((rule) => (
-              <li key={rule.id} className="row">
-                <span>
-                  {rule.action} {rule.sender}
-                </span>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await invoke("sms_delete_rule", { handle, id: rule.id });
-                      await load();
-                    })
-                  }
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">One-click Silence or Always notify on an incoming text adds a rule here.</p>
-        )}
-      </section>
-
-      </>}
+      {mail.connection}
+      {calendar.connection}
+    </>
+  );
+  const rules = (
+    <>
       <FilterView />
-      <MailView manualSetup={manualSetup} revision={mailRevision} onStatus={setGmailStatus} />
-      <CalendarView manualSetup={manualSetup} revision={calendarRevision} onStatus={setCalendarStatus} />
+      {mail.rules}
+      {ready && has("inbox.receive") && (
+        <section className="card">
+          <h2>SMS rules</h2>
+          {smsRules.length ? (
+            <ul className="list">
+              {smsRules.map((rule) => (
+                <li key={rule.id} className="row">
+                  <span>
+                    {rule.action} {rule.sender}
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await invoke("sms_delete_rule", { handle, id: rule.id });
+                        await load();
+                      })
+                    }
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">One-click Silence or Always notify on an incoming text adds a rule here.</p>
+          )}
+        </section>
+      )}
+    </>
+  );
+  const settings = (
+    <>
       <section className="card">
-        <h2>Quick assistant</h2>
-        <p className="muted">Open a separate chat window. Use tools for connected accounts.</p>
-        <div className="row">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await invoke("open_assistant");
-              })
-            }
-          >
-            Open assistant
-          </button>
-        </div>
-      </section>
-
-      <section className="card">
-        <h2 id="settings-heading" tabIndex={-1}>Settings</h2>
+        <h2>Preferences</h2>
         <button type="button" disabled={busy} onClick={() => {
           if (window.confirm("Delete all local plugin history and rules, including older installations, and clear the classifier cache? This keeps accounts paired.")) {
             void run(async () => { await invoke("delete_plugin_data", {confirmed:true}); clearSession(); await load(); });
@@ -636,7 +400,33 @@ export function App() {
           </div>
         )}
       </section>
+    </>
+  );
 
+  function addSmsRule(sender: string, action: string) {
+    return run(async () => {
+      await invoke("sms_one_click_rule", { handle, sender, action });
+      await load();
+    });
+  }
+
+  const sms = {
+    status: provider ? STATE_TEXT[phase] ?? phase : snapshot?.plugins.length ? "Check connections" : undefined,
+    issue: provider?.issue, session: session.current, risk,
+    read: ready && has("threads.read"), reply: ready && has("threads.reply"),
+    receive: ready && has("inbox.receive"), events, threads, addRule: addSmsRule,
+  };
+
+  return (
+    <>
+      <Workspace mail={mail} gmailStatus={gmailStatus} calendar={calendar} calendarStatus={calendarStatus}
+        sms={sms} connections={connections} rules={rules} settings={settings}
+        assistant={() => void invoke("open_assistant").catch(() => setError("Could not open the assistant."))}
+        alerts={<>
+          {snapshotError && <p className="error" role="alert">{snapshotError} <button className="pc-link" onClick={() => void load()}>Retry status</button></p>}
+          {error && <p className="error" role="alert">{error}</p>}
+          {threads.unconfirmed && <p className="error" role="alert">Not confirmed. It may have been sent. Check the conversation before sending again.</p>}
+        </>} />
       <dialog ref={dialog} aria-labelledby="transfer-title">
         <div className="card">
           <h2 id="transfer-title">{operation} settings</h2>
@@ -666,8 +456,6 @@ export function App() {
           </div>
         </div>
       </dialog>
-
-      {error ? <p className="error">{error}</p> : null}
-    </main>
+    </>
   );
 }
