@@ -35,7 +35,7 @@ Do not put passwords, client secrets, API keys, tokens, or message text in GitHu
 5. Start `DeskSignal.exe`. Left-click the tray icon or choose **Open DeskSignal**. Choose **Connections** in the workspace.
 6. If you installed the optional plugin, read the Google Messages account-risk warning and choose **I understand the account risk**.
 
-See the [live workspace guide](ux/live-workspace.md) for controls, limits and recovery. Closing the window hides it. **Quit** on the tray menu exits DeskSignal and stops the Messages helper.
+See the [live workspace guide](https://github.com/antgraf/desksignal/blob/main/docs/ux/live-workspace.md) for controls, limits and recovery. Closing the window hides it. **Quit** on the tray menu exits DeskSignal and stops the Messages helper.
 
 Settings, the local database, and saved keys stay on this PC:
 

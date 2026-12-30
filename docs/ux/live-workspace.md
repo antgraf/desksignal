@@ -18,6 +18,10 @@ The tray opens **Today** with data from this installation. Use **Connections** o
 | Connections and preferences | Google setup, plugin pairing and controls, per-connection sharing, Jev credentials, schema-driven preferences, theme, test notification, backups and reset use the existing host commands. The footer shows reported connection states. | Connection status is not a last-successful-sync timestamp. There is no universal freshness signal, notification-to-item routing, or per-source notification preview preference. The local classifier remains rules-only. |
 | Voicemail | Hidden in the live workspace. | No source supplies recordings, transcripts or playback controls. |
 
+## Other design work
+
+Some proposed interactions could be built in the UI without a new provider. The workspace does not yet remember expanded folders across launches, hold new arrivals behind a **Show new items** button, group the agenda by day or offer search filter controls. A separate review screen for manual event creation and a keyboard shortcut for sending texts are also outstanding. Use the labeled buttons to submit a reply or event. The tray still opens the main window or assistant and offers Quit.
+
 ## Recovery and verification
 
 - Drafts stay in memory for the current connection and listed recipient. DeskSignal restores a draft only after successfully loading that same conversation. A failed switch shows no composer. Losing the session clears its drafts. After **Not confirmed**, verify delivery in Google Messages before composing another reply. DeskSignal never retries automatically.
