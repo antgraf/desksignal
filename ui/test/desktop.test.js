@@ -348,6 +348,18 @@ test("a vault read error offers retry before editing a saved Google secret", asy
   await page.getByText("Google client secret saved on this PC.").waitFor();
 });
 
+test("disconnecting Calendar preserves recovery from a failed secret check", async t => {
+  const { page, click } = await desktop(t, { pilot: true, calendar: "connected", readError: true });
+  await page.getByText(/Could not read the secret/).waitFor();
+  await click("Disconnect");
+  const connect = page.getByRole("button", { name: "Continue with Google" });
+  await connect.waitFor();
+  assert.ok(await connect.isDisabled());
+  await click("Retry secret check");
+  await page.getByText("Google client secret saved on this PC.").waitFor();
+  assert.ok(await connect.isEnabled());
+});
+
 async function alpha(t, options) {
   const app = await desktop(t, options);
   await app.click("List conversations");

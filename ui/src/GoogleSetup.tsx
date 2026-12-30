@@ -16,6 +16,7 @@ export function GoogleSetup({ gmailStatus, calendarStatus, refresh, onAdvanced }
   const [cloud, setCloud] = useState(false);
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState("");
+  const [secretError, setSecretError] = useState("");
   const [saved, setSaved] = useState<boolean | null>(null);
   const [editing, setEditing] = useState(false);
   const [secret, setSecret] = useState("");
@@ -38,11 +39,11 @@ export function GoogleSetup({ gmailStatus, calendarStatus, refresh, onAdvanced }
   }, [gmailStatus, calendarStatus]);
 
   async function checkSecret() {
-    setReport("");
+    setSecretError("");
     try {
       setSaved(await invoke<boolean>("google_has_client_secret"));
     } catch (error) {
-      setReport(String(error));
+      setSecretError(String(error));
     }
   }
 
@@ -50,6 +51,7 @@ export function GoogleSetup({ gmailStatus, calendarStatus, refresh, onAdvanced }
 
   async function updateSecret(remove: boolean) {
     setBusy(true);
+    setSecretError("");
     setReport("");
     try {
       if (remove) await invoke("google_clear_client_secret");
@@ -57,7 +59,7 @@ export function GoogleSetup({ gmailStatus, calendarStatus, refresh, onAdvanced }
       setSaved(!remove);
       setEditing(false);
     } catch (error) {
-      setReport(String(error));
+      setSecretError(String(error));
     } finally {
       setSecret("");
       setBusy(false);
@@ -81,7 +83,8 @@ export function GoogleSetup({ gmailStatus, calendarStatus, refresh, onAdvanced }
   return (
     <section className="card">
       <h2>Connect Google</h2>
-      {saved === null && report && <button type="button" className="secondary"
+      {secretError && <p role="alert" className="error">{secretError}</p>}
+      {saved === null && secretError && <button type="button" className="secondary"
         onClick={() => void checkSecret()}>Retry secret check</button>}
       {saved && !editing ? (
         <div className="row">
@@ -107,7 +110,7 @@ export function GoogleSetup({ gmailStatus, calendarStatus, refresh, onAdvanced }
             </button>
             {saved && <>
               <button type="button" className="secondary" disabled={busy}
-                onClick={() => { setEditing(false); setSecret(""); }}>Cancel</button>
+                onClick={() => { setEditing(false); setSecret(""); setSecretError(""); }}>Cancel</button>
               <button type="button" className="secondary" disabled={busy}
                 onClick={() => void updateSecret(true)}>Remove secret</button>
             </>}
