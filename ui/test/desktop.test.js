@@ -690,7 +690,7 @@ test("preview drops text samples as soon as the plugin loses its connection", as
   await page.evaluate(() => { window.helperState = "stopped"; });
   await preview.locator('[data-item-id="maya"]').waitFor({ state: "detached" });
   assert.equal(await preview.getByText("Texts", { exact: true }).count(), 0);
-  await preview.getByRole("heading", { name: "Today" }).waitFor();
+  await preview.getByRole("heading", { name: "Today", exact: true }).waitFor();
 });
 
 test("base installation has no text navigation, search results or live controls", async t => {
