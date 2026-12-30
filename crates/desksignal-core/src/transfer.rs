@@ -1,11 +1,11 @@
 //! Only portable settings and explicitly allowed API keys cross the file boundary.
 use crate::{
-    filter::GATEWAY_SECRET, settings::validate_chat_url, Autostart, Error, Result, SecretStore,
+    filter::TYPESAFE_SECRET, settings::validate_chat_url, Autostart, Error, Result, SecretStore,
     Settings, SettingsManager, CHAT_SECRET,
 };
 use serde_json::{json, Value};
 
-const KEYS: [&str; 2] = [CHAT_SECRET, GATEWAY_SECRET];
+const KEYS: [&str; 2] = [CHAT_SECRET, TYPESAFE_SECRET];
 
 pub fn export(settings: &Settings, secrets: Option<&dyn SecretStore>) -> Result<Vec<u8>> {
     validate_chat_url(&settings.chat_base_url)?;
@@ -164,13 +164,27 @@ mod tests {
     use crate::{open_database, MemoryPorts};
 
     #[test]
+    fn legacy_gateway_credentials_are_skipped_in_both_directions() {
+        let store = MemoryPorts::default();
+        store.set("gateway.api_key", "legacy").unwrap();
+        let prefs = Settings::default();
+        let backup = export(&prefs, Some(&store)).unwrap();
+        let mut file: Value = serde_json::from_slice(&backup).unwrap();
+        assert_eq!(file["secrets"], json!({}));
+        file["secrets"]["gateway.api_key"] = json!("old-backup-key");
+        let change = Change::import(file.to_string().as_bytes(), &prefs, &store).unwrap();
+        assert!(change.keys.is_empty());
+        assert_eq!(change.warnings, ["Skipped unknown credentials."]);
+    }
+
+    #[test]
     fn optional_keys_round_trip_only_through_vault() {
         let dir = tempfile::tempdir().unwrap();
         let db = open_database(&dir.path().join("test.db")).unwrap();
         let mut manager = SettingsManager::open(dir.path(), &db).unwrap();
         let source = MemoryPorts::default();
         source.set(CHAT_SECRET, "private-chat").unwrap();
-        source.set(GATEWAY_SECRET, "private-gateway").unwrap();
+        source.set(TYPESAFE_SECRET, "private-typesafe").unwrap();
         source
             .set("gmail.refresh_token", "private-account")
             .unwrap();
@@ -290,7 +304,7 @@ mod tests {
         let mut manager = SettingsManager::open(dir.path(), &db).unwrap();
         let store = MemoryPorts::default();
         store.set(CHAT_SECRET, "previous").unwrap();
-        let file = json!({"settings":{"launchAtLogin":true},"secrets":{"chat.api_key":"new","gateway.api_key":"new"}});
+        let file = json!({"settings":{"launchAtLogin":true},"secrets":{"chat.api_key":"new","typesafe.api_key":"new"}});
         let change =
             Change::import(file.to_string().as_bytes(), &Settings::default(), &store).unwrap();
         assert!(change.apply(&mut manager, &store, &Denied).is_err());
@@ -299,6 +313,6 @@ mod tests {
             Settings::default()
         );
         assert_eq!(store.get(CHAT_SECRET).unwrap().as_deref(), Some("previous"));
-        assert_eq!(store.get(GATEWAY_SECRET).unwrap(), None);
+        assert_eq!(store.get(TYPESAFE_SECRET).unwrap(), None);
     }
 }

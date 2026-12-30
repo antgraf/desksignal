@@ -167,30 +167,35 @@ impl MailRuntime {
     // its predecessors' alerts or alerting twice.
     pub fn poll(&self, db: &Mutex<Connection>, notify: impl Fn(&StoredMailMessage)) -> Result<()> {
         let mut connector = self.connector.lock().expect("mail lock");
-        let result = self.sync(&mut connector, db, notify);
-        if result.is_ok() {
-            let _ = self.filter.retry_queue(db);
+        match self.sync(&mut connector, db, notify) {
+            Ok(mailbox) => {
+                // Keep the connector lock through retry so sign-out and another
+                // poll cannot race delivery to the classifier.
+                let _ = self.filter.retry_queue(db, mailbox);
+                Ok(())
+            }
+            Err(err) => {
+                let mut session = self.session.lock().expect("session lock");
+                session.active = None;
+                session.exchanging = false;
+                session.detail = Some(err.to_string());
+                Err(err)
+            }
         }
-        if let Err(err) = &result {
-            let mut session = self.session.lock().expect("session lock");
-            session.active = None;
-            session.exchanging = false;
-            session.detail = Some(err.to_string());
-        }
-        result
     }
 
+    // Return only the mailbox and generation eligible for cloud filtering.
     fn sync(
         &self,
         connector: &mut GmailConnector,
         db: &Mutex<Connection>,
         notify: impl Fn(&StoredMailMessage),
-    ) -> Result<()> {
+    ) -> Result<Option<(String, u32)>> {
         let authorization = {
             let mut session = self.session.lock().expect("session lock");
             if let Some(pending) = session.pending.as_ref() {
                 let Some(result) = pending.try_code() else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 let pending = session.pending.take().expect("pending authorization");
                 session.exchanging = true;
@@ -214,7 +219,7 @@ impl MailRuntime {
                 ));
             }
         } else if !self.has_credentials()? {
-            return Ok(());
+            return Ok(None);
         }
 
         let email = stored_email(self.secrets.as_ref())?
@@ -232,8 +237,8 @@ impl MailRuntime {
                 base: "https://gmail.googleapis.com/gmail/v1/users/me",
             };
             self.sync_api(db, &email, &inbox, mode == "cloud", notify)?;
-            self.set_active(email, 0);
-            return Ok(());
+            self.set_active(email.clone(), 0);
+            return Ok((mode == "cloud").then_some((email, 0)));
         }
         let auth = self.current_auth(&email)?;
         if let Err(err) = connector.connect(&auth) {
@@ -299,7 +304,7 @@ impl MailRuntime {
                 break;
             }
         }
-        Ok(())
+        Ok(Some((email, validity)))
     }
 
     pub(super) fn sync_api(

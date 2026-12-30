@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 type FilterStatus = {
   backend: string;
-  hasGatewayKey: boolean;
+  hasTypesafeKey: boolean;
   localAvailable: boolean;
   queued: number;
   detail: string | null;
@@ -12,46 +12,55 @@ type FilterStatus = {
 export function FilterView() {
   const [status, setStatus] = useState<FilterStatus | null>(null);
   const [key, setKey] = useState("");
+  const [statusFailed, setStatusFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function load() {
-    try {
-      setStatus(await invoke<FilterStatus>("filter_status"));
-    } catch (err) {
-      setError(String(err));
-    }
-  }
-
   useEffect(() => {
+    if (busy) return;
+    let active = true;
+    let timer: number;
+    async function load() {
+      try {
+        const next = await invoke<FilterStatus>("filter_status");
+        if (!active) return;
+        setStatus(next);
+        setStatusFailed(false);
+      } catch {
+        if (active) setStatusFailed(true);
+      }
+      if (active) timer = window.setTimeout(load, 2000);
+    }
     void load();
-    const timer = window.setInterval(() => void load(), 2000);
-    return () => window.clearInterval(timer);
-  }, []);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [busy]);
 
-  async function saveKey() {
+  async function updateKey(remove: boolean) {
     setBusy(true);
     setError(null);
     try {
-      setStatus(await invoke<FilterStatus>("filter_save_gateway_key", { key }));
-      setKey("");
-    } catch (err) {
-      setError(String(err));
+      const next = remove
+        ? await invoke<FilterStatus>("filter_clear_typesafe_key")
+        : await invoke<FilterStatus>("filter_save_typesafe_key", { key: key.trim() });
+      setStatus(next);
+      setStatusFailed(false);
+    } catch {
+      setError(remove ? "Could not remove the TypeSafe API key." : "Could not save the TypeSafe API key.");
     } finally {
+      setKey("");
       setBusy(false);
     }
   }
 
-  async function clearKey() {
-    setBusy(true);
+  async function openConsole() {
     setError(null);
     try {
-      setStatus(await invoke<FilterStatus>("filter_clear_gateway_key"));
-      setKey("");
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setBusy(false);
+      await invoke("open_typesafe_console");
+    } catch {
+      setError("Open https://console.typesafe.ai/keys in your browser to get a key.");
     }
   }
 
@@ -59,18 +68,24 @@ export function FilterView() {
     <section className="card">
       <h2>Jev filtering</h2>
       <p className="muted">
-        One-click rules run first. Messages enabled for AI filtering that miss a rule are classified with TypeSafe Jev through
-        Vercel AI Gateway. Codes and secrets are removed before anything is sent. The Gateway key stays
-        in the OS secret store.
+        When AI filtering is enabled and no rule matches, DeskSignal sends the message directly to
+        TypeSafe for Jev to classify. DeskSignal redacts detected codes and secrets, but sensitive details may remain.
       </p>
-      <p role="status">
-        {status?.hasGatewayKey ? "Gateway key saved." : "No Gateway key yet. Rule-misses use rules only and wait in a queue."}
-      </p>
-      {status?.detail ? <p className="muted">{status.detail}</p> : null}
-      {status && status.queued > 0 ? <p className="muted">{status.queued} message(s) queued for Jev.</p> : null}
+      {statusFailed ? <p role="alert" className="error">Could not check Jev status. Retrying…</p> : (
+        <div role="status">
+          {status?.hasTypesafeKey && <p>TypeSafe API key saved.</p>}
+          {status?.detail && <p className="muted">{status.detail}</p>}
+          {status && status.queued > 0 && (
+            <p className="muted">
+              Mail queued for Jev: {status.queued}.
+              {status.backend === "cloud" && " With a saved key, the next mail sync retries eligible messages."}
+            </p>
+          )}
+        </div>
+      )}
       {error ? <p role="alert" className="error">{error}</p> : null}
       <label>
-        AI Gateway key
+        TypeSafe API key
         <input
           type="password"
           autoComplete="off"
@@ -80,16 +95,17 @@ export function FilterView() {
         />
       </label>
       <div className="row">
-        <button type="button" disabled={busy || !key.trim()} onClick={() => void saveKey()}>
-          Save Gateway key
+        <button type="button" disabled={busy || !key.trim()} onClick={() => void updateKey(false)}>
+          Save TypeSafe key
         </button>
-        <button type="button" className="secondary" disabled={busy || !status?.hasGatewayKey} onClick={() => void clearKey()}>
-          Remove Gateway key
+        <button type="button" className="secondary" disabled={busy || !status?.hasTypesafeKey} onClick={() => void updateKey(true)}>
+          Remove TypeSafe key
         </button>
       </div>
       <p className="muted">
-        Choose your classifier in Settings. Get a key from Vercel AI Gateway. Jev is billed by TypeSafe through the Gateway. DeskSignal does not
-        log message bodies.
+        <button type="button" className="link" onClick={() => void openConsole()}>Get a key from TypeSafe</button>.
+        {" "}Windows Credential Manager stores your key. TypeSafe bills for usage.
+        Advanced IMAP accounts use the classifier selected in Settings.
       </p>
     </section>
   );

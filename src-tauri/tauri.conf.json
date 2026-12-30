@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "DeskSignal",
         "width": 1280,
         "preventOverflow": true,
@@ -24,6 +25,7 @@
       },
       {
         "label": "assistant",
+        "create": false,
         "title": "DeskSignal assistant",
         "url": "index.html?view=assistant",
         "width": 440,

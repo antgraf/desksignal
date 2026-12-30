@@ -232,7 +232,7 @@ def main() -> None:
         "",
         "## What this zip does not include",
         "",
-        "- Google account passwords, OAuth client secrets, Gateway keys, or chat API keys.",
+        "- Google account passwords, OAuth client secrets, TypeSafe keys, or chat API keys.",
         "- Your Gmail, Calendar, or Messages session. Those stay on the PC after you sign in.",
         "",
     ]

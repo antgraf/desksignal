@@ -1,14 +1,13 @@
 use std::sync::{Arc, Mutex};
 
 use super::engine::FilterEngine;
-use super::evaluator::GATEWAY_SECRET;
 use super::evaluator::{apply_thresholds, Evaluator};
 use super::fake::{notify_confidently, silence_confidently, silence_uncertain, FakeEvaluator};
-use super::gateway::{has_gateway_key, save_gateway_key};
 use super::local::LocalClassifier;
 use super::redact::redact_for_classifier;
 use super::sms::{list_sms_rules, one_click_sms_rule, save_sms_rule};
 use super::store::{list_queue, queue_len};
+use super::typesafe::{has_typesafe_key, save_typesafe_key, TYPESAFE_SECRET};
 use crate::db::open_database;
 use crate::mail::{MailRule, MailRuleAction};
 use crate::ports::{MemoryPorts, SecretStore};
@@ -173,7 +172,12 @@ fn legacy_text_misses_are_not_retried() {
         .classify_sms(&db, 11, "Shop", "Sale", None, &[])
         .unwrap();
     fake.set_result(Ok(silence_confidently()));
-    assert_eq!(engine.retry_queue(&db).unwrap(), 0);
+    assert_eq!(
+        engine
+            .retry_queue(&db, Some(("me@gmail.com".into(), 1)))
+            .unwrap(),
+        0
+    );
     assert_eq!(queue_len(&db.lock().unwrap()).unwrap(), 1);
     assert_eq!(engine.status(&db.lock().unwrap()).unwrap().queued, 0);
 }
@@ -211,14 +215,48 @@ fn local_stub_is_unavailable() {
 }
 
 #[test]
-fn gateway_key_stays_out_of_sqlite() {
+fn legacy_key_cannot_enable_direct_filtering() {
+    let (_dir, db) = db();
+    let secrets = Arc::new(MemoryPorts::default());
+    secrets.set("gateway.api_key", "old-key").unwrap();
+    let engine = FilterEngine::production(secrets.clone());
+    let status = engine.status(&db.lock().unwrap()).unwrap();
+    assert!(!status.has_typesafe_key);
+    assert!(status.detail.unwrap().contains("TypeSafe API key"));
+    let decision = engine
+        .classify_mail(
+            &db,
+            "me@example.test",
+            1,
+            2,
+            "store",
+            "sale",
+            "promo",
+            None,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(decision.source, "fallback");
+    assert_eq!(engine.status(&db.lock().unwrap()).unwrap().queued, 1);
+    save_typesafe_key(secrets.as_ref(), "new-key").unwrap();
+    assert!(engine.status(&db.lock().unwrap()).unwrap().has_typesafe_key);
+    super::clear_typesafe_key(secrets.as_ref()).unwrap();
+    assert!(!has_typesafe_key(secrets.as_ref()).unwrap());
+    assert_eq!(
+        secrets.get("gateway.api_key").unwrap().as_deref(),
+        Some("old-key")
+    );
+}
+
+#[test]
+fn typesafe_key_stays_out_of_sqlite() {
     let (_dir, db) = db();
     let secrets = MemoryPorts::default();
-    save_gateway_key(&secrets, "gw-test-key-not-for-sqlite").unwrap();
-    assert!(has_gateway_key(&secrets).unwrap());
+    save_typesafe_key(&secrets, "ts-test-key-not-for-sqlite").unwrap();
+    assert!(has_typesafe_key(&secrets).unwrap());
     assert_eq!(
-        secrets.get(GATEWAY_SECRET).unwrap().as_deref(),
-        Some("gw-test-key-not-for-sqlite")
+        secrets.get(TYPESAFE_SECRET).unwrap().as_deref(),
+        Some("ts-test-key-not-for-sqlite")
     );
     let dump: String = db
         .lock()
@@ -229,12 +267,12 @@ fn gateway_key_stays_out_of_sqlite() {
             |row| row.get(0),
         )
         .unwrap();
-    assert!(!dump.contains("gw-test-key-not-for-sqlite"));
+    assert!(!dump.contains("ts-test-key-not-for-sqlite"));
     let settings: i64 = db
         .lock()
         .unwrap()
         .query_row(
-            "SELECT count(*) FROM settings WHERE value LIKE '%gw-test-key%'",
+            "SELECT count(*) FROM settings WHERE value LIKE '%ts-test-key%'",
             [],
             |row| row.get(0),
         )

@@ -32,6 +32,10 @@ async function desktop(t, options = {}) {
     window.helperState = "ready";
     window.accountPath = "/web/u/0";
     window.riskAcknowledged = options.riskAcknowledged !== false;
+    const filterStatus = () => ({
+      backend: "cloud", queued: 0, hasTypesafeKey: !!window.typeSafeKey,
+      detail: window.typeSafeKey ? null : "Save a TypeSafe API key to use Jev when no rule matches.",
+    });
     window.__TAURI_INTERNALS__ = {
       transformCallback() { return 1; },
       async invoke(command, args) {
@@ -70,7 +74,18 @@ async function desktop(t, options = {}) {
             return;
           case "mail_snapshot": return {};
           case "sms_list_rules": return [];
-          case "filter_status": return { backend: "local", queued: 0 };
+          case "filter_status":
+            if (options.filterError) {
+              options.filterError = false;
+              throw new Error("state not managed for field `state` on command `filter_status`");
+            }
+            return filterStatus();
+          case "filter_save_typesafe_key":
+            if (options.filterSaveError) throw new Error("Internal storage error");
+            window.typeSafeKey = args.key;
+            return filterStatus();
+          case "filter_clear_typesafe_key": window.typeSafeKey = null; return filterStatus();
+          case "open_typesafe_console": window.consoleOpened = true; return;
           case "calendar_status": return { connected: !!options.calendar, hasClient: true };
           case "connect_google_calendar": throw new Error("No fresh refresh token");
           case "list_calendar_events": return [];
@@ -113,6 +128,53 @@ async function desktop(t, options = {}) {
   const reply = page.getByLabel("Reply", { exact: true });
   return { page, click, reply, sends: () => page.evaluate(() => window.sends) };
 }
+
+test("both desktop windows defer startup until the host registers AppState", () => {
+  const config = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+  for (const label of ["main", "assistant"]) {
+    assert.equal(config.app.windows.find(w => w.label === label)?.create, false, label);
+  }
+});
+
+test("Jev status recovers after a startup failure without exposing Tauri errors", async t => {
+  const { page } = await desktop(t, { filterError: true });
+  const retry = page.getByText(/Could not check Jev status/);
+  await retry.waitFor();
+  assert.equal(await page.getByText(/state not managed/).count(), 0);
+  await page.getByText(/Save a TypeSafe API key/).waitFor();
+  assert.equal(await retry.count(), 0);
+});
+
+test("Jev uses a separate TypeSafe key and shows the direct destination for texts", async t => {
+  const { page, click } = await desktop(t);
+  await page.getByLabel(/Filter new texts with TypeSafe Jev .*jev-latest .*api\.typesafe\.ai\/v1\/systemone/).waitFor();
+  await click("Get a key from TypeSafe");
+  assert.ok(await page.evaluate(() => window.consoleOpened));
+  const input = page.getByLabel("TypeSafe API key", { exact: true });
+  assert.equal(await input.getAttribute("type"), "password");
+  await input.fill("   ");
+  assert.ok(await page.getByRole("button", { name: "Save TypeSafe key" }).isDisabled());
+  await input.fill("  test-key  ");
+  await click("Save TypeSafe key");
+  await page.getByText("TypeSafe API key saved.").waitFor();
+  assert.equal(await input.inputValue(), "");
+  assert.equal(await page.evaluate(() => window.typeSafeKey), "test-key");
+  await click("Remove TypeSafe key");
+  await page.getByText(/Save a TypeSafe API key/).waitFor();
+  assert.equal(await page.evaluate(() => window.typeSafeKey), null);
+  assert.ok(await page.getByRole("button", { name: "Remove TypeSafe key" }).isDisabled());
+});
+
+test("Jev status refreshes keep a key save failure visible", async t => {
+  const { page, click } = await desktop(t, { filterSaveError: true, filterError: true });
+  await page.getByText(/Could not check Jev status/).waitFor();
+  const input = page.getByLabel("TypeSafe API key", { exact: true });
+  await input.fill("test-key");
+  await click("Save TypeSafe key");
+  await page.getByText(/Save a TypeSafe API key/).waitFor();
+  assert.ok(await page.getByText("Could not save the TypeSafe API key.").isVisible());
+  assert.equal(await input.inputValue(), "");
+});
 
 test("pilot sends only selected services and defaults to local mail", async t => {
   const { page, click } = await desktop(t, { pilot: true });

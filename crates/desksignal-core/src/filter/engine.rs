@@ -5,14 +5,14 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::evaluator::{apply_thresholds, Evaluator};
-use super::gateway::{has_gateway_key, GatewayEvaluator};
 use super::local::LocalClassifier;
 use super::redact::{redact_for_classifier, redact_text};
 use super::sms::{matching_sms_rule, SmsRule};
 use super::store::{
-    cache_key, delete_queued, enqueue_miss, list_mail_queue, lookup_cache, set_mail_action,
-    set_sms_action, store_cache,
+    cache_key, delete_queued, enqueue_miss, list_mail_queue, lookup_cache, mail_still_unmatched,
+    set_mail_action, store_cache,
 };
+use super::typesafe::{has_typesafe_key, TypeSafeEvaluator};
 use crate::error::Result;
 use crate::mail::{decide, MailRule};
 use crate::ports::SecretStore;
@@ -30,7 +30,7 @@ pub struct FilterDecision {
 #[serde(rename_all = "camelCase")]
 pub struct FilterStatus {
     pub backend: String,
-    pub has_gateway_key: bool,
+    pub has_typesafe_key: bool,
     pub local_available: bool,
     pub queued: u32,
     pub detail: Option<String>,
@@ -46,7 +46,7 @@ impl FilterEngine {
     pub fn production(secrets: Arc<dyn SecretStore>) -> Self {
         Self {
             settings: None,
-            evaluator: Arc::new(GatewayEvaluator::new(secrets.clone())),
+            evaluator: Arc::new(TypeSafeEvaluator::new(secrets.clone())),
             secrets,
         }
     }
@@ -217,25 +217,30 @@ impl FilterEngine {
         Ok(apply_thresholds(&self.evaluator.evaluate_authorized(&state, allowed)?).into())
     }
 
-    pub fn retry_queue(&self, db: &Mutex<Connection>) -> Result<u32> {
+    pub(crate) fn retry_queue(
+        &self,
+        db: &Mutex<Connection>,
+        mailbox: Option<(String, u32)>,
+    ) -> Result<u32> {
+        let Some((account, validity)) = mailbox else {
+            db.lock()
+                .expect("database lock")
+                .execute("DELETE FROM classifier_queue WHERE channel='mail'", [])?;
+            return Ok(0);
+        };
+        let prefix = format!("{account}:{validity}:");
         let pending = list_mail_queue(&*db.lock().expect("database lock"), 20, "mail")?;
         let mut done = 0;
         for item in pending {
-            // A previously opted-in Gmail session may have left queued work.
-            if item.channel == "mail"
-                && item
-                    .message_key
-                    .rsplit_once(':')
-                    .is_some_and(|(key, _)| key.ends_with(":0"))
-            {
-                let email = self.secrets.get("gmail.email")?.unwrap_or_default();
-                if self.secrets.get("gmail.api_mode")?.as_deref() != Some("cloud")
-                    || !item.message_key.starts_with(&format!("{email}:0:"))
-                {
-                    delete_queued(&*db.lock().expect("database lock"), item.id)?;
-                    continue;
-                }
-            }
+            let Some(uid) = item
+                .message_key
+                .strip_prefix(&prefix)
+                .and_then(|id| id.parse::<u32>().ok())
+                .filter(|uid| *uid > 0)
+            else {
+                delete_queued(&*db.lock().expect("database lock"), item.id)?;
+                continue;
+            };
             let state = json!({
                 "channel": item.channel,
                 "text": item.redacted_state,
@@ -246,11 +251,20 @@ impl FilterEngine {
             } else {
                 self.evaluator.clone()
             };
-            match evaluator.evaluate(&state) {
+            // Rules can change while mail is queued or while a request is in flight.
+            let result = evaluator.evaluate_authorized(&state, &|| {
+                let conn = db.lock().expect("database lock");
+                mail_still_unmatched(&conn, &account, validity, uid).unwrap_or(false)
+            });
+            let conn = db.lock().expect("database lock");
+            if !mail_still_unmatched(&conn, &account, validity, uid)? {
+                delete_queued(&conn, item.id)?;
+                continue;
+            }
+            match result {
                 Ok(evaluation) => {
                     let action = apply_thresholds(&evaluation).to_string();
-                    let conn = db.lock().expect("database lock");
-                    apply_queued_action(&conn, &item.channel, &item.message_key, &action)?;
+                    set_mail_action(&conn, &account, validity, uid, &action)?;
                     if !item.cache_key.is_empty() {
                         store_cache(&conn, &item.cache_key, &action)?;
                     }
@@ -265,58 +279,25 @@ impl FilterEngine {
 
     pub fn status(&self, db: &Connection) -> Result<FilterStatus> {
         let backend = self.backend();
-        let has_key = has_gateway_key(self.secrets.as_ref())?;
+        let has_key = has_typesafe_key(self.secrets.as_ref())?;
         let queued: u32 = db.query_row(
             "SELECT count(*) FROM classifier_queue WHERE channel='mail'",
             [],
             |r| r.get(0),
         )?;
         let detail = if backend == "local" {
-            Some(
-                "The local classifier is not installed. Rule-misses stay on rules and are queued."
-                    .into(),
-            )
+            Some("The local classifier is unavailable. Only local rules apply.".into())
         } else if !has_key {
-            Some("Save an AI Gateway key to classify rule-misses with Jev.".into())
-        } else if queued > 0 {
-            Some(format!("{queued} message(s) waiting for Jev."))
+            Some("Save a TypeSafe API key to use Jev when no rule matches.".into())
         } else {
             None
         };
         Ok(FilterStatus {
             backend,
-            has_gateway_key: has_key,
+            has_typesafe_key: has_key,
             local_available: false,
             queued,
             detail,
         })
     }
-}
-
-fn apply_queued_action(
-    conn: &Connection,
-    channel: &str,
-    message_key: &str,
-    action: &str,
-) -> Result<()> {
-    if channel == "sms" {
-        if let Ok(id) = message_key.parse::<i64>() {
-            set_sms_action(conn, id, action, "jev")?;
-        }
-        return Ok(());
-    }
-    let mut parts = message_key.splitn(3, ':');
-    let account = parts.next().unwrap_or("");
-    let validity = parts
-        .next()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
-    let uid = parts
-        .next()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
-    if !account.is_empty() && uid > 0 {
-        set_mail_action(conn, account, validity, uid, action)?;
-    }
-    Ok(())
 }

@@ -24,7 +24,7 @@ todos:
     content: "M4 — Google Calendar: CalendarProvider + Google impl, local reminders"
     status: completed
   - id: m5-jev
-    content: "M5 — Jev: TypeSafe cloud default via Gateway evaluate; redaction; cache; thresholds; local classifier interface stub"
+    content: "M5 — Jev: direct TypeSafe System One API by default, redaction, cache, thresholds and local classifier interface stub"
     status: completed
   - id: m6-assistant
     content: "M6 — Assistant: OpenAI-compatible default (base URL+key); Ollama option; tools"
