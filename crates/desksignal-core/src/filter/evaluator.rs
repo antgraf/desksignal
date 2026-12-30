@@ -22,10 +22,6 @@ pub trait Evaluator: Send + Sync {
     }
 }
 
-/// Cloud default: TypeSafe Jev through Vercel AI Gateway.
-pub const JEV_MODEL: &str = "typesafe-ai/jev";
-pub const GATEWAY_SECRET: &str = "gateway.api_key";
-
 /// Silence only when the model is confident. Uncertain mail stays visible.
 pub const SILENCE_NOISE: f64 = 0.80;
 pub const SILENCE_CHOICE: f64 = 0.75;
@@ -53,7 +49,7 @@ pub fn questions() -> Value {
             }
         },
         "noise": {
-            "type": "boolean",
+            "type": "noul",
             "instructions": "Is this marketing or automated noise?",
             "criteria": {
                 "true": "The message is promotional, a newsletter, or automated bulk mail.",

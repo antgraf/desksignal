@@ -371,8 +371,6 @@ pub fn run() {
             if let Some(icon) = icon {
                 tray = tray.icon(icon);
             }
-            tray.build(app)?;
-
             let secrets = Arc::new(KeyringSecrets);
             let calendar = GoogleCalendar::new(secrets.clone(), GoogleEndpoints::production())
                 .map_err(|err| err.to_string())?;
@@ -396,31 +394,27 @@ pub fn run() {
                 filter,
                 assistant,
             };
-            publish_tray(&state);
             app.manage(state);
+            // Configured windows normally load before setup. Both webviews invoke
+            // commands on mount, so only create them once AppState is available.
+            for config in app.config().app.windows.iter().filter(|w| !w.create) {
+                let window =
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+                let window_handle = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = window_handle.hide();
+                    }
+                });
+            }
+            tray.build(app)?;
+            publish_tray(&app.state::<AppState>());
             // Startup events queue until the database and notifier are ready.
             listen_plugins(handle.clone(), event_rx);
             start_reminder_loop(handle.clone());
             mail::start_poll(handle);
 
-            if let Some(window) = app.get_webview_window("main") {
-                let window_handle = window.clone();
-                window.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = window_handle.hide();
-                    }
-                });
-            }
-            if let Some(window) = app.get_webview_window("assistant") {
-                let window_handle = window.clone();
-                window.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = window_handle.hide();
-                    }
-                });
-            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -464,8 +458,9 @@ pub fn run() {
             mail::mail_one_click_rule,
             mail::mail_delete_rule,
             filter::filter_status,
-            filter::filter_save_gateway_key,
-            filter::filter_clear_gateway_key,
+            filter::open_typesafe_console,
+            filter::filter_save_typesafe_key,
+            filter::filter_clear_typesafe_key,
             chat::assistant_snapshot,
             chat::assistant_save_key,
             chat::assistant_clear_key,

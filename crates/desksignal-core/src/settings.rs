@@ -395,7 +395,7 @@ mod tests {
             json!({"theme":"unknown"}),
             json!({"chatProvider":"unknown"}),
             json!({"notificationsEnabled":"false"}),
-            json!({"gateway.api_key":"no"}),
+            json!({"typesafe.api_key":"no"}),
         ] {
             assert!(Change::patch(&fresh, bad.as_object().unwrap().clone()).is_err());
         }

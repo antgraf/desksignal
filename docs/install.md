@@ -16,7 +16,7 @@ With the optional plugin installed, the first time you open **Live controls**, r
 - WebView2. Windows 11 already includes it. On Windows 10, install the [Evergreen WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if DeskSignal says it is missing.
 - An Android phone that uses Google Messages, if you want SMS/RCS.
 - Your own Google Cloud project for Gmail and Calendar in the public zip. Private pilot builds may offer **Connect Google** instead.
-- Optional: a Vercel AI Gateway key for Jev filtering.
+- Optional: a TypeSafe API key for Jev filtering.
 - Optional: an OpenAI-compatible chat base URL, model id, and API key, or a local Ollama model.
 
 Do not put passwords, client secrets, API keys, tokens, or message text in GitHub, chat, or this repository.
@@ -42,7 +42,7 @@ Settings, the local database, and saved keys stay on this PC:
 - Preferences in `%LOCALAPPDATA%\DeskSignal\settings.json`
 - Local history and the account-risk acknowledgment in `%LOCALAPPDATA%\DeskSignal\desksignal.db`
 - Google Messages session: `%LOCALAPPDATA%\DeskSignal\MessagesProfile`
-- Gmail, Calendar, Gateway, and chat keys: Windows Credential Manager, under `DeskSignal`
+- Gmail, Calendar, TypeSafe, and chat keys: Windows Credential Manager, under `DeskSignal`
 
 Treat the Messages profile like a signed-in browser. Do not copy it, or any key, into the repository.
 
@@ -99,16 +99,18 @@ You can reuse the same Desktop client for Calendar if that project also has the 
 
 `redirect_uri_mismatch` means the OAuth client is not a Desktop app. An unverified-app warning is expected for a personal Desktop client. Continue with the test user you added.
 
-## Jev Gateway key
+## Jev filtering
 
-Jev is optional. Without a key, DeskSignal uses one-click rules only and queues unmatched messages.
+Jev is optional. Without a key, local rules still work. DeskSignal queues unmatched mail eligible for AI filtering. Saving the key retries queued mail.
 
-1. Create a key in [Vercel AI Gateway](https://vercel.com/ai-gateway).
-2. In **Jev filtering**, paste the key and choose **Save Gateway key**.
+1. In **Live controls → Jev filtering**, choose **Get a key from TypeSafe** to open the [TypeSafe console](https://console.typesafe.ai/keys). Create an API key.
+2. In **Jev filtering**, paste the key and choose **Save TypeSafe key**.
 3. In **Settings → Jev filtering**, select **Cloud Jev** and choose **Save settings** if you changed it.
-4. **Pass:** the section says the key is saved. Credential Manager holds `gateway.api_key` under `DeskSignal`. The key is not in `desksignal.db`.
+4. **Pass:** the section says the key is saved. Credential Manager holds `typesafe.api_key` under `DeskSignal`. The key is not in `desksignal.db`.
 
-DeskSignal redacts detected codes and secrets before sending messages to Jev. Redaction can miss sensitive information.
+Enable mail sharing during Google sign-in or turn on filtering for new texts under **Connections** after saving settings and the key. DeskSignal sends eligible messages directly to `https://api.typesafe.ai/v1/systemone` after redacting detected codes and secrets. Redaction can miss sensitive information. [TypeSafe pricing and retention terms](https://typesafe.ai/pricing) apply.
+
+If you used an earlier build, create a TypeSafe key. DeskSignal leaves old Vercel keys untouched and ignores them in settings backups. **Remove TypeSafe key** clears only the TypeSafe credential.
 
 ## Assistant chat key
 

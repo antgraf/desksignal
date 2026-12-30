@@ -379,7 +379,7 @@ export function App() {
               Share recent texts with chat · {snapshot.chatDestination}</label>}
             {snapshot.settings.classifierBackend === "cloud" && <label><input type="checkbox" checked={provider.filtering} disabled={busy}
               onChange={e => void share(provider.chat, e.target.checked)} />
-              Filter new texts with Vercel AI Gateway · typesafe-ai/jev · https://ai-gateway.vercel.sh/v1/evaluate or /v1/decisions</label>}
+              Filter new texts with TypeSafe Jev · jev-latest · https://api.typesafe.ai/v1/systemone</label>}
           </>}
         </>}
       </section>}
@@ -610,7 +610,7 @@ export function App() {
           <h2 id="transfer-title">{operation} settings</h2>
           {operation === "Export" ? (
             <p>Export saved preferences with or without secrets? Anyone who can read the file can see
-              included chat and AI Gateway API keys in plain text. Account credentials stay on this device.</p>
+              included chat and TypeSafe API keys in plain text. Account credentials stay on this device.</p>
           ) : operation === "Import" ? (
             <p>Choose only a trusted file. This replaces preferences, including the chat endpoint and
               cloud filtering choice. Included API keys replace saved keys. Missing settings use defaults.

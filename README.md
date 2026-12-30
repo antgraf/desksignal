@@ -4,7 +4,7 @@ Desktop **communications control plane** for Gmail and Android SMS/RCS: triage n
 
 **v0 target:** Windows tray · Gmail · Google Calendar · SMS/RCS through the official Google Messages web client · rules + Jev (TypeSafe cloud default) · OpenAI-compatible chat (cloud default; local optional).
 
-**Stack:** Tauri 2 + React/TS + Rust core + SQLite + TS Jev helper + optional **`desksignal-messages.exe`**, a WebView2 plugin that runs messages.google.com. The desktop app talks to the helper with JSON lines over stdin/stdout.
+**Stack:** Tauri 2 + React/TS + Rust core + SQLite + optional **`desksignal-messages.exe`**, a WebView2 plugin that runs messages.google.com. The desktop app talks to the helper with JSON lines over stdin/stdout.
 
 ## Status
 
@@ -14,7 +14,7 @@ The desktop app can also connect Google Calendar, create an event on the primary
 
 Local builds include the [Google pilot](docs/google-pilot.md) Desktop OAuth client ID by default. In **Live controls → Connect Google**, save the matching client secret once on this PC, then connect Gmail and Calendar together or separately. Windows Credential Manager stores the secret and tokens outside settings backups. Gmail uses the read-only API with local rules and code detection by default. Enable mail sharing during sign-in to use AI filtering and assistant mail tools. The [public release zip](docs/install.md#google-sign-in) uses advanced setup with custom OAuth or a Gmail IMAP app password. Message bodies are not logged.
 
-With sharing enabled, unmatched Gmail and SMS can be classified with TypeSafe Jev through Vercel AI Gateway. Codes and secrets are redacted first. The Gateway key stays in the OS secret store. If Jev is unavailable, DeskSignal uses rules only and queues the miss.
+With sharing enabled, DeskSignal can send unmatched Gmail and SMS directly to [TypeSafe Jev](https://docs.typesafe.ai/introduction/quickstart). It redacts detected codes and secrets first. [Save a TypeSafe API key](docs/install.md#jev-filtering) in the OS secret store to enable cloud classification. When Jev is unavailable, rules still apply and eligible messages wait for retry.
 
 The assistant window chats through an OpenAI-compatible endpoint. The user sets the base URL, model id, and API key. Ollama is optional. Tools list mail, SMS, and calendar events, surface a one-time code locally, and propose a calendar event or SMS reply. Create and send wait for confirmation. Codes are redacted before chat context is sent to the model. The chat key stays in the OS secret store.
 
@@ -98,7 +98,7 @@ where the setting is consumed. Keep credentials in dedicated vault controls.
 
 **Export settings** saves the last saved preferences to a JSON file you choose.
 Choose **Export without secrets** for a preferences-only copy. **Export with secrets**
-includes saved chat and AI Gateway API keys **in plain text**. Protect the file
+includes saved chat and TypeSafe API keys **in plain text**. Protect the file
 and delete it when finished. Keep credentials out of the chat base URL and other
 preference fields. DeskSignal exports all known preferences, including defaults.
 It stores keys in Windows Credential Manager. Google account credentials, tokens, Messages sessions, rules
@@ -106,7 +106,8 @@ and history are outside the backup.
 
 In **Danger area**, **Import settings** replaces preferences from a trusted file
 (up to 1 MiB). Version 1 contains a `settings` object and optional `secrets`
-with `chat.api_key` and `gateway.api_key`. Included keys go to Credential Manager.
+with `chat.api_key` and `typesafe.api_key`. Included keys go to Credential Manager.
+DeskSignal skips legacy `gateway.api_key` entries on import and export.
 Omitted keys stay unchanged. Other versions are read field by field. Warnings
 identify missing or invalid preferences restored to defaults and skipped fields.
 Files without any usable fields are rejected. Old helper paths have no effect. A changed chat URL clears the assistant session and requires a replacement
@@ -143,7 +144,7 @@ npm run build --prefix ui
 npx tauri build
 ```
 
-On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, Jev filtering against a fake evaluator, and assistant tools against a fake chat provider. A Windows zip is produced with `scripts/package-win.sh` independently of the plugin. A send that returns `unknown` is not retried. Tests do not call the live Gateway or a live chat model.
+On Linux, `cargo test -p desksignal-core` covers the database, settings, ports, incoming-message storage, a fake helper that speaks the same JSON lines, Gmail rules plus OTP against a fake IMAP server, calendar create/reminders against a fake Google server, Jev filtering against a fake evaluator, and assistant tools against a fake chat provider. A Windows zip is produced with `scripts/package-win.sh` independently of the plugin. A send that returns `unknown` is not retried. Tests do not call the live TypeSafe API or a live chat model.
 
 ## Continuous integration
 

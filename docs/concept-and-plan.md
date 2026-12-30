@@ -9,7 +9,7 @@
 
 | Topic | Decision |
 |-------|----------|
-| **Jev** | TypeSafe System One (`typesafe-ai/jev` on [Vercel AI Gateway](https://vercel.com/ai-gateway/models/typesafe-ai/jev)) — classify/route only. **Default = TypeSafe cloud via Gateway.** Local classifiers optional behind the same interface. |
+| **Jev** | Direct [TypeSafe System One API](https://api.typesafe.ai/docs) (`jev-latest`) for classification and routing. **Default = TypeSafe cloud.** Local classifiers optional behind the same interface. |
 | **Chat / extraction LLM** | **Default = OpenAI-compatible cloud** (configurable **base URL + API key**). **Local (e.g. Ollama)** supported behind the same provider interface. |
 | **Distribution** | Non-commercial; Anton, friends, anyone who wants it. **No stores.** **GitHub releases** for the desktop app. |
 | **Email v0** | **Gmail only**; general **IMAP/`MailConnector`** for later providers. [Shared Google desktop client for friends](google-pilot.md) with read-only Gmail API. Custom OAuth for advanced setup. |
@@ -27,7 +27,7 @@
 
 **v0:** Windows tray · Gmail · Google Calendar · **SMS/RCS via the official Google Messages web client** · rules + **Jev (TypeSafe cloud default)** · assistant (**OpenAI-compatible cloud default**, local optional).
 
-**Stack:** Tauri 2 + React/TS + Rust core + SQLite + TS Jev helper + **`desksignal-messages.exe`**. The app talks to the helper with JSON lines over stdin/stdout.
+**Stack:** Tauri 2 + React/TS + Rust core + SQLite + **`desksignal-messages.exe`**. The app talks to the helper with JSON lines over stdin/stdout.
 
 **SMS gate: passed** on December 22, 2026. On Anton's Windows PC and phone, the helper signed in, paired, listed conversations, read a thread, and sent a reply. Pairing survived closing the helper. The earlier libgm sidecar is removed.
 
@@ -45,7 +45,7 @@ One-line: *“Your inbox and texts, filtered and actionable, without opening ano
 
 ## 2. Personas & key flows (v0)
 
-1. Install from GitHub → tray → Connect Google → choose Gmail and/or Calendar → **sign in to Google Messages in the helper and confirm on the phone** → rules → Gateway key (Jev) + OpenAI-compatible chat endpoint → done.
+1. Install from GitHub → tray → Connect Google → choose Gmail and/or Calendar → **sign in to Google Messages in the helper and confirm on the phone** → rules → TypeSafe API key (Jev) + OpenAI-compatible chat endpoint → done.
 2. SMS/email OTP → local regex → toast + Copy; redact before Jev.
 3. Marketing → rules or Jev → silence.
 4. Appointment → Google Calendar propose/create.
@@ -115,7 +115,7 @@ One-line: *“Your inbox and texts, filtered and actionable, without opening ano
 - Sign-in happens in the helper window. The user confirms on the phone, same as the website.
 - The Google session stays in `%LOCALAPPDATA%\DeskSignal\MessagesProfile`.
 
-**Jev helper:** remains a small TS process or in-process AI SDK call path for `experimental_evaluate`. Chat uses HTTP OpenAI-compatible APIs from Rust (or TS) with user base URL + key.
+The Rust core sends redacted message state directly to `https://api.typesafe.ai/v1/systemone`. Jev answers a choice question about the action and a yes/no question about noise. DeskSignal applies local probability thresholds. Chat uses a separately configured OpenAI-compatible endpoint and key.
 
 ---
 
@@ -125,7 +125,7 @@ One-line: *“Your inbox and texts, filtered and actionable, without opening ano
 |-------|--------|
 | Shell / UI | Tauri 2 + React/TS |
 | Core | Rust + SQLite + keyring/notification ports |
-| Jev | TS AI SDK → Gateway; **default cloud** |
+| Jev | Rust → TypeSafe System One API (cloud default) |
 | Chat | OpenAI-compatible HTTP; **default cloud**; Ollama optional |
 | **SMS** | **`sms-web-helper`**: WebView2 host around the official Google Messages web client |
 
@@ -201,8 +201,8 @@ OpenAI-compatible streaming chat (base URL + key); tools over mail/SMS/calendar/
 
 - Helper traffic stays on stdin/stdout of the parent process.
 - The helper browser profile is a signed-in Google session. Navigation is limited to Google sign-in and Messages pages. Message text is not logged.
-- Keyring: Gmail, Gateway, and chat API keys.
-- Jev ZDR when available; redact OTPs.
+- The OS keyring stores Gmail credentials and the TypeSafe and chat API keys.
+- Redact detected OTPs before classification. Data retention depends on the [TypeSafe plan](https://typesafe.ai/pricing).
 
 ---
 
@@ -219,7 +219,7 @@ OpenAI-compatible streaming chat (base URL + key); tools over mail/SMS/calendar/
 ## 13. Remaining open questions (defaults)
 
 1. **SMS soak** — day-long run, including PC sleep and phone offline. Postponed until the first prototype is ready.
-2. **Jev offline behavior** — rules-only + queue for Jev when Gateway is down.
+2. **Jev offline behavior** — rules-only + queue for Jev when TypeSafe is down.
 3. **Chat model id default** — user-configurable; suggest a cheap OpenAI-compatible model in docs.
 
 SMS send is no longer open: the phone test sent a reply, so v0 includes send.
@@ -251,6 +251,6 @@ Plan: [`desktop-assistant.plan.md`](desktop-assistant.plan.md).
 
 ### Sources
 
-- [Jev / AI Gateway](https://vercel.com/ai-gateway/models/typesafe-ai/jev), [Jev + AI SDK guide](https://vercel.com/kb/guide/typesafe-jev-and-ai-sdk)
+- [TypeSafe quick start](https://docs.typesafe.ai/introduction/quickstart), [System One API](https://api.typesafe.ai/docs)
 - [Google Messages for web](https://messages.google.com/web/conversations)
 - [`sms-web-helper/README.md`](../sms-web-helper/README.md)

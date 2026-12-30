@@ -5,7 +5,6 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::evaluator::{apply_thresholds, Evaluator};
-use super::gateway::{has_gateway_key, GatewayEvaluator};
 use super::local::LocalClassifier;
 use super::redact::{redact_for_classifier, redact_text};
 use super::sms::{matching_sms_rule, SmsRule};
@@ -13,6 +12,7 @@ use super::store::{
     cache_key, delete_queued, enqueue_miss, list_mail_queue, lookup_cache, set_mail_action,
     set_sms_action, store_cache,
 };
+use super::typesafe::{has_typesafe_key, TypeSafeEvaluator};
 use crate::error::Result;
 use crate::mail::{decide, MailRule};
 use crate::ports::SecretStore;
@@ -30,7 +30,7 @@ pub struct FilterDecision {
 #[serde(rename_all = "camelCase")]
 pub struct FilterStatus {
     pub backend: String,
-    pub has_gateway_key: bool,
+    pub has_typesafe_key: bool,
     pub local_available: bool,
     pub queued: u32,
     pub detail: Option<String>,
@@ -46,7 +46,7 @@ impl FilterEngine {
     pub fn production(secrets: Arc<dyn SecretStore>) -> Self {
         Self {
             settings: None,
-            evaluator: Arc::new(GatewayEvaluator::new(secrets.clone())),
+            evaluator: Arc::new(TypeSafeEvaluator::new(secrets.clone())),
             secrets,
         }
     }
@@ -265,27 +265,22 @@ impl FilterEngine {
 
     pub fn status(&self, db: &Connection) -> Result<FilterStatus> {
         let backend = self.backend();
-        let has_key = has_gateway_key(self.secrets.as_ref())?;
+        let has_key = has_typesafe_key(self.secrets.as_ref())?;
         let queued: u32 = db.query_row(
             "SELECT count(*) FROM classifier_queue WHERE channel='mail'",
             [],
             |r| r.get(0),
         )?;
         let detail = if backend == "local" {
-            Some(
-                "The local classifier is not installed. Rule-misses stay on rules and are queued."
-                    .into(),
-            )
+            Some("The local classifier is unavailable. Only local rules apply.".into())
         } else if !has_key {
-            Some("Save an AI Gateway key to classify rule-misses with Jev.".into())
-        } else if queued > 0 {
-            Some(format!("{queued} message(s) waiting for Jev."))
+            Some("Save a TypeSafe API key to use Jev when no rule matches.".into())
         } else {
             None
         };
         Ok(FilterStatus {
             backend,
-            has_gateway_key: has_key,
+            has_typesafe_key: has_key,
             local_available: false,
             queued,
             detail,

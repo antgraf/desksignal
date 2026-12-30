@@ -28,7 +28,7 @@ Follow [`install.md`](install.md) for:
 1. Google Messages pairing
 2. Gmail bring-your-own OAuth, or the app-password fallback
 3. Google Calendar bring-your-own OAuth
-4. Optional Jev Gateway key
+4. Optional TypeSafe API key for Jev
 5. Optional assistant chat key or Ollama
 
 ## Also check

@@ -33,8 +33,8 @@ pub use db::{acknowledge_messages_risk, messages_risk_acknowledged, open_databas
 pub use error::{Error, Result};
 pub use events::{list_sms_events, record_sms_event, set_sms_filter, SmsStorage, StoredSmsEvent};
 pub use filter::{
-    clear_gateway_key, delete_sms_rule, has_gateway_key, list_sms_rules, one_click_sms_rule,
-    reapply_sms_rules, redact_for_classifier, save_gateway_key, save_sms_rule, sms_event_id,
+    clear_typesafe_key, delete_sms_rule, has_typesafe_key, list_sms_rules, one_click_sms_rule,
+    reapply_sms_rules, redact_for_classifier, save_typesafe_key, save_sms_rule, sms_event_id,
     triage_sms, FakeEvaluator, FilterEngine, FilterStatus, SmsRule,
 };
 pub use mail::{
