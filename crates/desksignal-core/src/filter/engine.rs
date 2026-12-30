@@ -10,7 +10,7 @@ use super::redact::{redact_for_classifier, redact_text};
 use super::sms::{matching_sms_rule, SmsRule};
 use super::store::{
     cache_key, delete_queued, enqueue_miss, list_mail_queue, lookup_cache, set_mail_action,
-    set_sms_action, store_cache,
+    store_cache,
 };
 use super::typesafe::{has_typesafe_key, TypeSafeEvaluator};
 use crate::error::Result;
@@ -217,25 +217,30 @@ impl FilterEngine {
         Ok(apply_thresholds(&self.evaluator.evaluate_authorized(&state, allowed)?).into())
     }
 
-    pub fn retry_queue(&self, db: &Mutex<Connection>) -> Result<u32> {
+    pub(crate) fn retry_queue(
+        &self,
+        db: &Mutex<Connection>,
+        mailbox: Option<(String, u32)>,
+    ) -> Result<u32> {
+        let Some((account, validity)) = mailbox else {
+            db.lock()
+                .expect("database lock")
+                .execute("DELETE FROM classifier_queue WHERE channel='mail'", [])?;
+            return Ok(0);
+        };
+        let prefix = format!("{account}:{validity}:");
         let pending = list_mail_queue(&*db.lock().expect("database lock"), 20, "mail")?;
         let mut done = 0;
         for item in pending {
-            // A previously opted-in Gmail session may have left queued work.
-            if item.channel == "mail"
-                && item
-                    .message_key
-                    .rsplit_once(':')
-                    .is_some_and(|(key, _)| key.ends_with(":0"))
-            {
-                let email = self.secrets.get("gmail.email")?.unwrap_or_default();
-                if self.secrets.get("gmail.api_mode")?.as_deref() != Some("cloud")
-                    || !item.message_key.starts_with(&format!("{email}:0:"))
-                {
-                    delete_queued(&*db.lock().expect("database lock"), item.id)?;
-                    continue;
-                }
-            }
+            let Some(uid) = item
+                .message_key
+                .strip_prefix(&prefix)
+                .and_then(|id| id.parse::<u32>().ok())
+                .filter(|uid| *uid > 0)
+            else {
+                delete_queued(&*db.lock().expect("database lock"), item.id)?;
+                continue;
+            };
             let state = json!({
                 "channel": item.channel,
                 "text": item.redacted_state,
@@ -250,7 +255,7 @@ impl FilterEngine {
                 Ok(evaluation) => {
                     let action = apply_thresholds(&evaluation).to_string();
                     let conn = db.lock().expect("database lock");
-                    apply_queued_action(&conn, &item.channel, &item.message_key, &action)?;
+                    set_mail_action(&conn, &account, validity, uid, &action)?;
                     if !item.cache_key.is_empty() {
                         store_cache(&conn, &item.cache_key, &action)?;
                     }
@@ -286,32 +291,4 @@ impl FilterEngine {
             detail,
         })
     }
-}
-
-fn apply_queued_action(
-    conn: &Connection,
-    channel: &str,
-    message_key: &str,
-    action: &str,
-) -> Result<()> {
-    if channel == "sms" {
-        if let Ok(id) = message_key.parse::<i64>() {
-            set_sms_action(conn, id, action, "jev")?;
-        }
-        return Ok(());
-    }
-    let mut parts = message_key.splitn(3, ':');
-    let account = parts.next().unwrap_or("");
-    let validity = parts
-        .next()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
-    let uid = parts
-        .next()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
-    if !account.is_empty() && uid > 0 {
-        set_mail_action(conn, account, validity, uid, action)?;
-    }
-    Ok(())
 }

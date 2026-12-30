@@ -28,7 +28,7 @@ pub fn filter_save_typesafe_key(
     state.invalidate_sharing();
     save_typesafe_key(state.secrets.as_ref(), &key).map_err(|err| err.to_string())?;
     drop(guard);
-    let _ = state.filter.retry_queue(&state.db);
+    // Only the mail worker may retry queued mail, after verifying the mailbox.
     filter_status(state)
 }
 

@@ -119,11 +119,3 @@ pub fn set_mail_action(
     )?;
     Ok(())
 }
-
-pub fn set_sms_action(conn: &Connection, id: i64, action: &str, source: &str) -> Result<()> {
-    conn.execute(
-        "UPDATE sms_events SET action = ?1, classified_action = ?1, filter_source = ?2 WHERE id = ?3",
-        params![action, source, id],
-    )?;
-    Ok(())
-}

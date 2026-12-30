@@ -78,7 +78,7 @@ export function FilterView() {
           {status && status.queued > 0 && (
             <p className="muted">
               Mail queued for Jev: {status.queued}.
-              {status.backend === "cloud" && " Saving a key retries queued mail with TypeSafe."}
+              {status.backend === "cloud" && " With a saved key, the next mail sync retries eligible messages."}
             </p>
           )}
         </div>
@@ -105,6 +105,7 @@ export function FilterView() {
       <p className="muted">
         <button type="button" className="link" onClick={() => void openConsole()}>Get a key from TypeSafe</button>.
         {" "}Windows Credential Manager stores your key. TypeSafe bills for usage.
+        Advanced IMAP accounts use the classifier selected in Settings.
       </p>
     </section>
   );

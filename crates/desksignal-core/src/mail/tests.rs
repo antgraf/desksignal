@@ -385,6 +385,52 @@ fn delayed_fetch_leaves_shared_database_and_snapshot_available() {
 }
 
 #[test]
+fn jev_retries_only_the_connected_imap_mailbox_and_generation() {
+    for (account, generation, expected_calls) in [
+        (None, 1, 0),
+        (Some("other@gmail.com"), 1, 0),
+        (Some("me@gmail.com"), 2, 0),
+        (Some("me@gmail.com"), 1, 1),
+    ] {
+        let server = account_server();
+        server.set_uid_validity(1);
+        server.set_messages(vec![FakeImapMessage {
+            uid: 7,
+            raw: promo_raw(),
+        }]);
+        let dir = tempfile::tempdir().unwrap();
+        let db = Mutex::new(open_database(&dir.path().join("desksignal.db")).unwrap());
+        let secrets = Arc::new(MemoryPorts::default());
+        let fake = Arc::new(FakeEvaluator::failing("missing key"));
+        let runtime = account_runtime(secrets.clone(), &server).with_filter(Arc::new(
+            FilterEngine::with_evaluator(secrets, fake.clone()),
+        ));
+        runtime
+            .connect_app_password("me@gmail.com", "app-pass")
+            .unwrap();
+        runtime.poll(&db, |_| panic!("baseline")).unwrap();
+        let queued = || runtime.filter().status(&db.lock().unwrap()).unwrap().queued;
+        assert_eq!(queued(), 1);
+
+        runtime.disconnect().unwrap();
+        fake.set_result(Ok(silence_confidently()));
+        let before = fake.call_count();
+        if let Some(user) = account {
+            server.set_user(user);
+            server.set_uid_validity(generation);
+            server.set_messages(vec![]);
+            runtime.connect_app_password(user, "app-pass").unwrap();
+        }
+        runtime
+            .poll(&db, |_| panic!("unexpected notification"))
+            .unwrap();
+        runtime.poll(&db, |_| panic!("duplicate retry")).unwrap();
+        assert_eq!(fake.call_count() - before, expected_calls);
+        assert_eq!(queued(), 0);
+    }
+}
+
+#[test]
 fn jev_silences_a_rule_miss_and_rules_still_win() {
     let server = account_server();
     server.set_messages(vec![

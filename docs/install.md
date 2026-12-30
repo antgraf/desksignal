@@ -101,14 +101,16 @@ You can reuse the same Desktop client for Calendar if that project also has the 
 
 ## Jev filtering
 
-Jev is optional. Without a key, local rules still work. DeskSignal queues unmatched mail eligible for AI filtering. Saving the key retries queued mail.
+Jev is optional. Without a key, local rules still work. DeskSignal queues unmatched mail eligible for AI filtering. After you save a key, the next successful mail sync retries queued mail for the connected inbox. DeskSignal discards pending classification requests for disconnected or replaced inboxes.
 
 1. In **Live controls → Jev filtering**, choose **Get a key from TypeSafe** to open the [TypeSafe console](https://console.typesafe.ai/keys). Create an API key.
 2. In **Jev filtering**, paste the key and choose **Save TypeSafe key**.
 3. In **Settings → Jev filtering**, select **Cloud Jev** and choose **Save settings** if you changed it.
 4. **Pass:** the section says the key is saved. Credential Manager holds `typesafe.api_key` under `DeskSignal`. The key is not in `desksignal.db`.
 
-Enable mail sharing during Google sign-in or turn on filtering for new texts under **Connections** after saving settings and the key. DeskSignal sends eligible messages directly to `https://api.typesafe.ai/v1/systemone` after redacting detected codes and secrets. Redaction can miss sensitive information. [TypeSafe pricing and retention terms](https://typesafe.ai/pricing) apply.
+With **Connect Google**, enable mail sharing during sign-in. Advanced IMAP accounts use the classifier selected in Settings. For new texts, turn on filtering under **Connections** after saving settings and the key.
+
+DeskSignal sends eligible messages directly to `https://api.typesafe.ai/v1/systemone` after redacting detected codes and secrets. Redaction can miss sensitive information. [TypeSafe pricing and retention terms](https://typesafe.ai/pricing) apply.
 
 If you used an earlier build, create a TypeSafe key. DeskSignal leaves old Vercel keys untouched and ignores them in settings backups. **Remove TypeSafe key** clears only the TypeSafe credential.
 

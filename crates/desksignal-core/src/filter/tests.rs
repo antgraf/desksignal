@@ -172,7 +172,12 @@ fn legacy_text_misses_are_not_retried() {
         .classify_sms(&db, 11, "Shop", "Sale", None, &[])
         .unwrap();
     fake.set_result(Ok(silence_confidently()));
-    assert_eq!(engine.retry_queue(&db).unwrap(), 0);
+    assert_eq!(
+        engine
+            .retry_queue(&db, Some(("me@gmail.com".into(), 1)))
+            .unwrap(),
+        0
+    );
     assert_eq!(queue_len(&db.lock().unwrap()).unwrap(), 1);
     assert_eq!(engine.status(&db.lock().unwrap()).unwrap().queued, 0);
 }
