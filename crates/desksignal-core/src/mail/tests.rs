@@ -384,6 +384,31 @@ fn delayed_fetch_leaves_shared_database_and_snapshot_available() {
     });
 }
 
+fn queue_promo(
+    db: &Mutex<rusqlite::Connection>,
+    server: &FakeImapServer,
+) -> (MailRuntime, Arc<FakeEvaluator>) {
+    server.set_uid_validity(1);
+    server.set_messages(vec![FakeImapMessage {
+        uid: 7,
+        raw: promo_raw(),
+    }]);
+    let secrets = Arc::new(MemoryPorts::default());
+    let fake = Arc::new(FakeEvaluator::failing("missing key"));
+    let runtime = account_runtime(secrets.clone(), server).with_filter(Arc::new(
+        FilterEngine::with_evaluator(secrets, fake.clone()),
+    ));
+    runtime
+        .connect_app_password("me@gmail.com", "app-pass")
+        .unwrap();
+    runtime.poll(db, |_| panic!("baseline")).unwrap();
+    assert_eq!(
+        runtime.filter().status(&db.lock().unwrap()).unwrap().queued,
+        1
+    );
+    (runtime, fake)
+}
+
 #[test]
 fn jev_retries_only_the_connected_imap_mailbox_and_generation() {
     for (account, generation, expected_calls) in [
@@ -393,24 +418,9 @@ fn jev_retries_only_the_connected_imap_mailbox_and_generation() {
         (Some("me@gmail.com"), 1, 1),
     ] {
         let server = account_server();
-        server.set_uid_validity(1);
-        server.set_messages(vec![FakeImapMessage {
-            uid: 7,
-            raw: promo_raw(),
-        }]);
         let dir = tempfile::tempdir().unwrap();
         let db = Mutex::new(open_database(&dir.path().join("desksignal.db")).unwrap());
-        let secrets = Arc::new(MemoryPorts::default());
-        let fake = Arc::new(FakeEvaluator::failing("missing key"));
-        let runtime = account_runtime(secrets.clone(), &server).with_filter(Arc::new(
-            FilterEngine::with_evaluator(secrets, fake.clone()),
-        ));
-        runtime
-            .connect_app_password("me@gmail.com", "app-pass")
-            .unwrap();
-        runtime.poll(&db, |_| panic!("baseline")).unwrap();
-        let queued = || runtime.filter().status(&db.lock().unwrap()).unwrap().queued;
-        assert_eq!(queued(), 1);
+        let (runtime, fake) = queue_promo(&db, &server);
 
         runtime.disconnect().unwrap();
         fake.set_result(Ok(silence_confidently()));
@@ -426,8 +436,37 @@ fn jev_retries_only_the_connected_imap_mailbox_and_generation() {
             .unwrap();
         runtime.poll(&db, |_| panic!("duplicate retry")).unwrap();
         assert_eq!(fake.call_count() - before, expected_calls);
-        assert_eq!(queued(), 0);
+        assert_eq!(
+            runtime.filter().status(&db.lock().unwrap()).unwrap().queued,
+            0
+        );
     }
+}
+
+#[test]
+fn rule_added_while_jev_is_unavailable_prevents_queued_delivery() {
+    let server = account_server();
+    let dir = tempfile::tempdir().unwrap();
+    let db = Mutex::new(open_database(&dir.path().join("desksignal.db")).unwrap());
+    let (runtime, fake) = queue_promo(&db, &server);
+    runtime
+        .add_one_click_rule(
+            &db.lock().unwrap(),
+            "me@gmail.com",
+            "promo@shop.example",
+            MailRuleAction::Notify,
+        )
+        .unwrap();
+    let before = fake.call_count();
+    fake.set_result(Ok(silence_confidently()));
+    runtime.poll(&db, |_| panic!("duplicate")).unwrap();
+    assert_eq!(fake.call_count(), before);
+    let conn = db.lock().unwrap();
+    assert_eq!(runtime.filter().status(&conn).unwrap().queued, 0);
+    assert_eq!(
+        runtime.snapshot(&conn).unwrap().messages[0].action,
+        "notify"
+    );
 }
 
 #[test]

@@ -105,6 +105,28 @@ pub fn delete_queued(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+pub fn mail_still_unmatched(
+    conn: &Connection,
+    account: &str,
+    validity: u32,
+    uid: u32,
+) -> Result<bool> {
+    let headers = conn
+        .query_row(
+            "SELECT sender, subject FROM inbox_messages
+             WHERE account=?1 AND validity=?2 AND uid=?3 AND otp IS NULL",
+            params![account, validity, uid],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let Some((sender, subject)) = headers else {
+        return Ok(false);
+    };
+    Ok(!crate::mail::list_mail_rules(conn, account)?
+        .iter()
+        .any(|rule| rule.matches(&sender, &subject)))
+}
+
 pub fn set_mail_action(
     conn: &Connection,
     account: &str,

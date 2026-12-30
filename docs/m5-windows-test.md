@@ -27,7 +27,7 @@ In **Settings**, leave **Cloud Jev** selected. Choose **Save settings** after ch
 3. **Pass:** with a working TypeSafe key, a confident noise message is marked `silence` and does not notify. A verification-code message still shows **Copy code**. The code is not required for this check to use a live inbox; a labeled code such as `Your verification code is 482193` is enough.
 4. **Silence sender** still wins over Jev. Later mail from that sender stays `silence`.
 5. Without a TypeSafe key, unmatched mail stays on the previous rules (`otp` or `notify`) and **Jev filtering** shows a queued count.
-6. Save the key, then refresh mail. Only eligible messages for the connected inbox should be retried. Repeat after disconnecting Gmail and verify that the mail worker clears pending requests without sending them.
+6. Add a sender rule for queued mail, save the key, then refresh mail. The new rule should win. Only unmatched mail for the connected inbox should be retried. Repeat after disconnecting Gmail and verify that the mail worker clears pending requests without sending them.
 
 ## SMS
 

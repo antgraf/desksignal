@@ -9,8 +9,8 @@ use super::local::LocalClassifier;
 use super::redact::{redact_for_classifier, redact_text};
 use super::sms::{matching_sms_rule, SmsRule};
 use super::store::{
-    cache_key, delete_queued, enqueue_miss, list_mail_queue, lookup_cache, set_mail_action,
-    store_cache,
+    cache_key, delete_queued, enqueue_miss, list_mail_queue, lookup_cache, mail_still_unmatched,
+    set_mail_action, store_cache,
 };
 use super::typesafe::{has_typesafe_key, TypeSafeEvaluator};
 use crate::error::Result;
@@ -251,10 +251,19 @@ impl FilterEngine {
             } else {
                 self.evaluator.clone()
             };
-            match evaluator.evaluate(&state) {
+            // Rules can change while mail is queued or while a request is in flight.
+            let result = evaluator.evaluate_authorized(&state, &|| {
+                let conn = db.lock().expect("database lock");
+                mail_still_unmatched(&conn, &account, validity, uid).unwrap_or(false)
+            });
+            let conn = db.lock().expect("database lock");
+            if !mail_still_unmatched(&conn, &account, validity, uid)? {
+                delete_queued(&conn, item.id)?;
+                continue;
+            }
+            match result {
                 Ok(evaluation) => {
                     let action = apply_thresholds(&evaluation).to_string();
-                    let conn = db.lock().expect("database lock");
                     set_mail_action(&conn, &account, validity, uid, &action)?;
                     if !item.cache_key.is_empty() {
                         store_cache(&conn, &item.cache_key, &action)?;
