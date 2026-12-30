@@ -81,8 +81,12 @@ export function Workspace({ mail, gmailStatus, calendar, calendarStatus, sms, co
     if (reading && !active) setReading(undefined);
   }, [reading, active]);
   useLayoutEffect(() => {
-    if (!folder && scope !== "create") navigate("today");
-  }, [folder, scope]);
+    if (folder || scope === "create") return;
+    // A search or agenda reader may belong to a different, still connected source.
+    setScope("today");
+    setOldest(false);
+    if (!active) layout.focusBody("h1");
+  }, [folder, scope, active]);
 
   function ask() {
     layout.dismiss();

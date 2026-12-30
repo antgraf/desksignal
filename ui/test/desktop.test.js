@@ -877,7 +877,7 @@ test("bounded conversation pages keep drafts only for the same verified recipien
 });
 
 test("a failed send remains visible over a long list even after leaving the reader", async t => {
-  const { page, click, sends } = await alpha(t, { delaySend: true, sendStatus: "failed" });
+  const { page, click, sends, reply } = await alpha(t, { delaySend: true, sendStatus: "failed" });
   await click("Send reply");
   await page.waitForFunction(() => !!window.releaseSend);
   await click("Connections");
@@ -886,7 +886,35 @@ test("a failed send remains visible over a long list even after leaving the read
   await alert.waitFor();
   assert.ok(await alert.evaluate(el => el.parentElement.clientHeight >= el.offsetHeight));
   await click("Dismiss");
+  await click("Texts");
+  await page.locator('[data-item-id="thread-1"]').click();
+  assert.equal(await reply.inputValue(), "Alpha draft");
   assert.equal((await sends()).length, 1);
+});
+
+test("a late failed receipt shows no old recipient or draft after reconnect", async t => {
+  const { page, click, sends, reply } = await alpha(t, { delaySend: true, sendStatus: "failed" });
+  await click("Send reply");
+  await page.waitForFunction(() => !!window.releaseSend);
+  await page.evaluate(() => { window.accountPath = "/web/u/1"; window.dispatchEvent(new Event("focus")); });
+  await page.getByRole("heading", { name: "Texts", exact: true }).waitFor();
+  await page.evaluate(() => window.releaseSend());
+  await page.getByText(/A text failed to send/).waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /Alpha/);
+  assert.equal(await reply.count(), 0);
+  assert.equal((await sends()).length, 1);
+});
+
+test("a mail search result opened from Texts survives plugin loss", async t => {
+  const { page, click } = await desktop(t, live());
+  await click("Texts");
+  await page.getByRole("searchbox").fill("Office");
+  await page.locator('[data-item-id="mail-8"]').click();
+  await page.evaluate(() => { window.helperState = "stopped"; window.dispatchEvent(new Event("focus")); });
+  await page.getByText("Texts · Stopped").waitFor();
+  assert.ok(await page.getByRole("heading", { name: "Office" }).isVisible());
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
 });
 
 test("a mail account change cannot dismiss an active text draft", async t => {

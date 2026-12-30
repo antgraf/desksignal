@@ -427,7 +427,7 @@ export function App() {
           {snapshotError && <p className="error" role="alert">{snapshotError} <button className="pc-link" onClick={() => void load()}>Retry status</button></p>}
           {error && <p className="error" role="alert">{error}</p>}
           {threads.unconfirmed && <p className="error" role="alert">Not confirmed. It may have been sent. Check the conversation before sending again.</p>}
-          {threads.failed && <p className="error" role="alert">A text failed to send. Check {sms.provider}.{" "}
+          {threads.failed && <p className="error" role="alert">A text failed to send. Check the original conversation.{" "}
             <button className="pc-link" onClick={threads.dismissFailure}>Dismiss</button>
           </p>}
         </>} />

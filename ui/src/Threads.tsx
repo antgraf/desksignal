@@ -61,7 +61,6 @@ export function useThreads(handle: string | undefined, busy: boolean, run: (acti
     drafts.current.clear();
     setConversations(null);
     setThread(null);
-    setFailed(false);
   }
 
   function edit(reply: string) {
@@ -110,15 +109,15 @@ export function useThreads(handle: string | undefined, busy: boolean, run: (acti
     const { conversationId } = thread.recipient;
     await run(async () => {
       const result = await invoke<{ status: string }>("send_reply", { handle, selection: thread.selection, conversationId, text: reply });
-      // Even if the helper stopped mid-send, keep a content-free warning visible.
+      // Receipts can outlive their session. Only content-free warnings survive.
       setUnconfirmed(result.status === "unknown");
-      if (current !== session.current) return;
       if (result.status === "failed") setFailed(true);
-      drafts.current.delete(conversationId);
+      if (current !== session.current) return;
+      if (result.status !== "failed") drafts.current.delete(conversationId);
       if (result.status === "unknown") {
         setThread({ ...thread, sendNote: null });
       } else {
-        const sent = { ...thread, reply: "", sendNote: `Send status: ${result.status}.` };
+        const sent = { ...thread, reply: result.status === "failed" ? reply : "", sendNote: `Send status: ${result.status}.` };
         setThread(sent);
         const { messages, selection } = await invoke<{ messages: SmsMessage[]; selection: string }>("list_messages", { handle, conversationId });
         if (current === session.current) setThread({ ...sent, selection, messages });

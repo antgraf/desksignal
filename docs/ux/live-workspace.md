@@ -24,6 +24,7 @@ Some proposed interactions could be built in the UI without a new provider. The 
 
 ## Recovery and verification
 
-- Drafts stay in memory for the current connection and listed recipient. Refreshing the limited list keeps drafts even when a conversation drops out of view. DeskSignal restores a draft only after successfully loading that same conversation with the same recipient name. A failed switch shows no composer. Losing the session clears its drafts. After **Not confirmed**, verify delivery in Google Messages before composing another reply. DeskSignal never retries automatically.
+- Drafts stay in memory for the current connection and listed recipient. Refreshing the limited list keeps drafts even when a conversation drops out of view. DeskSignal restores a draft only after successfully loading that same conversation with the same recipient name. A failed switch shows no composer. Losing the session clears its drafts.
+- A definite send failure keeps the draft in the same session. After **Not confirmed**, verify delivery in Google Messages before composing another reply. DeskSignal never retries automatically.
 - If Google saved an event but the reminder failed, use **Retry local reminder** or **Continue without reminder**. The recovery link survives navigation. Resolve it before disconnecting, switching calendars or quitting. An uncertain event creation requires checking Google Calendar before resubmission.
 - Run `npm test --prefix ui` for [browser checks with simulated host commands](../../ui/test/desktop.test.js). Use the Windows guides for [texts](../m2-windows-test.md), [mail](../m3-windows-test.md), [Calendar](../m4-windows-test.md), [filtering](../m5-windows-test.md) and [assistant](../m6-windows-test.md) device checks.
